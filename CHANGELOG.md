@@ -4,6 +4,26 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-22
+
+Pure-Rust self-update with SHA-256 verification and cross-platform GitHub Release binaries.
+
+### Added
+- `rust/src/update.rs` (`sb update [--check] [--force]`, CLI-only, never exposed over MCP):
+  - Checks `Alrevion/second-brain-protocol` GitHub Releases at most once per 24h (cached in
+    `~/.sb/update-check.json`, 3s timeout, silent on offline/rate-limit).
+  - Strictly verifies `SHA256SUMS.txt` (SHA-256 fail-closed), HTTPS-only URLs (localhost allowed
+    only when `SB_UPDATE_API` is overridden for tests), executable magic bytes, and atomic
+    same-directory replacement (with Windows `.old` swap cleanup).
+  - Skips `serve` (MCP stdio), `mcp-config`, `gen-docs`, `update`, `CI`, and cargo `/target/` dev
+    builds.
+  - Controlled via `auto_update: auto|notify|off` in `sb.yaml`/`.sb/config.yaml` (default `auto`)
+    or env `SB_AUTO_UPDATE` / `SB_NO_UPDATE=1`.
+- `.github/workflows/release.yml`: builds prebuilt binaries for macOS (arm64/x64), Linux (x64),
+  and Windows (x64) on `v*` tags, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
+- `rust/tests/update.rs`: mock-HTTP tests covering semver, checksum verification, atomic swap,
+  and fail-closed tamper refusal.
+
 ## [0.4.3] - 2026-12-22
 
 Graph indexing completeness, recursive staging audit, CLI safety, cross-tree collision checks,

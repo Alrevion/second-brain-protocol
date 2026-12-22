@@ -1,6 +1,11 @@
 # SB — Second Brain Protocol TODO
 
-Updated: 2026-12-22 · Current release: `v0.4.3`
+Updated: 2026-12-22 · Current release: `v0.4.4`
+
+## Done in `v0.4.4` — Auto-Update & Release Binaries
+
+- [x] Pure-Rust self-update (`rust/src/update.rs`, `sb update [--check] [--force]`, CLI-only, SHA-256 fail-closed via `SHA256SUMS.txt`, atomic replace, `auto_update: auto|notify|off`).
+- [x] Cross-platform release workflow (`.github/workflows/release.yml` for macOS arm64/x64, Linux x64, Windows x64 + `SHA256SUMS.txt`).
 
 ## Done in `v0.4.3` — Bugs, Graph, CLI Safety, Packaging & Docs
 

@@ -8,7 +8,9 @@
 //! separately as configuration, never as memory hits. raw/, docs/, staging/
 //! are never indexed.
 
-use sb::{audit, check, config, distill, gendocs, mcp, ops, pack, sandbox, search, store, VERSION};
+use sb::{
+    audit, check, config, distill, gendocs, mcp, ops, pack, sandbox, search, store, update, VERSION,
+};
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::process::exit;
@@ -72,6 +74,7 @@ fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'stat
         )),
         "hook" => Some((&[], &["root"])),
         "gen-docs" => Some((&["check"], &["root"])),
+        "update" => Some((&["check", "force"], &["root"])),
         _ => None,
     }
 }
@@ -81,7 +84,7 @@ fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
         eprintln!(
             "usage: sb <command> [args]\ncommands: init capture put promote accept index search \
                    show neighbors impact hit run registry audit check doctor serve mcp-config distill \
-                   install hook gen-docs"
+                   install hook gen-docs update"
         );
         exit(2);
     });
@@ -172,7 +175,7 @@ fn main() {
         eprintln!(
             "usage: sb <command> [args]\ncommands: init capture put promote accept index search show \
              neighbors impact hit run registry audit check doctor serve mcp-config distill install hook \
-             gen-docs"
+             gen-docs update"
         );
         exit(2);
     }
@@ -180,6 +183,14 @@ fn main() {
 
 fn run(cmd: String, rest: impl Iterator<Item = String>) {
     let (cmd, args) = parse_args(std::iter::once(cmd).chain(rest));
+    let auto_update_mode = {
+        let probe = args
+            .value("root")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        config::load(&probe).auto_update
+    };
+    update::maybe_auto_update(&cmd, &auto_update_mode);
     match cmd.as_str() {
         "init" => {
             let target = PathBuf::from(&args.pos(0));
@@ -495,6 +506,10 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             println!("{}", text);
             exit(code);
         }
+        "update" => match update::cmd_update(args.flag("check"), args.flag("force")) {
+            Ok(text) => println!("{}", text),
+            Err(e) => fail(&e),
+        },
         other => {
             fail(&format!("unknown command '{}'", other));
         }

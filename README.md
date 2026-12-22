@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.4.3" src="https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Version 0.4.4" src="https://img.shields.io/badge/version-0.4.4-F59E0B?style=flat-square&labelColor=18181B">
   <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
   <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-A1A1AA?style=flat-square&labelColor=18181B"></a>
@@ -120,9 +120,14 @@ sb index . --embed    # stores float32 vectors in .sb/index.db (`vec_cache` + `c
 - `scope: private|work|client:<id>` filters inclusively.
 - Optional vault config lives in `sb.yaml` (versioned) and `.sb/config.yaml` (machine-local
   override): `scope`, `stale_days`, `hook_timeout_secs`, `search_limit`, `default_depth*`,
-  `embed_url`, `embed_model`, `allow_cloud_embed`, `mcp_allow_confirm`.
+  `embed_url`, `embed_model`, `allow_cloud_embed`, `mcp_allow_confirm`, `auto_update`
+  (`auto` | `notify` | `off`, default `auto`).
 - Default schemas are embedded inside the `sb` binary, so `sb init` works anywhere after
   `cargo install`. All CLI commands accept `--root <vault>` and reject unknown flags.
+- **Auto-update (CLI-only, never MCP):** `sb` checks GitHub Releases at most once per 24h on normal
+  CLI commands (skipping `serve`, `mcp-config`, `gen-docs`, `CI`, and cargo `/target/` builds),
+  verifies `SHA256SUMS.txt` strictly, and atomically replaces the binary. Run `sb update [--check]
+  [--force]` manually anytime, or set `SB_NO_UPDATE=1` / `auto_update: notify|off`.
 
 ## Vault layout
 

@@ -28,6 +28,7 @@ pub struct Config {
     pub embed_model: Option<String>,
     pub allow_cloud_embed: bool,
     pub mcp_allow_confirm: bool,
+    pub auto_update: String,
     pub loaded_files: Vec<String>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -46,6 +47,7 @@ impl Default for Config {
             embed_model: None,
             allow_cloud_embed: true,
             mcp_allow_confirm: true,
+            auto_update: "auto".into(),
             loaded_files: Vec::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
@@ -175,6 +177,17 @@ fn apply_layer(cfg: &mut Config, rel: &str, value: &Value) {
                     .errors
                     .push(format!("{}: mcp_allow_confirm must be a boolean", rel)),
             },
+            "auto_update" => {
+                let s = model::json_str(val).to_ascii_lowercase();
+                if matches!(s.as_str(), "auto" | "notify" | "off") {
+                    cfg.auto_update = s;
+                } else {
+                    cfg.errors.push(format!(
+                        "{}: bad auto_update '{}' (auto | notify | off)",
+                        rel, s
+                    ));
+                }
+            }
             other => {
                 cfg.warnings
                     .push(format!("{}: unknown config key '{}' (ignored)", rel, other));

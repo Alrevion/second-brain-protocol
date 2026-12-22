@@ -18,7 +18,8 @@ pub mod pack;
 pub mod sandbox;
 pub mod search;
 pub mod store;
+pub mod update;
 pub mod util;
 pub mod verify;
 
-pub const VERSION: &str = "0.4.3";
+pub const VERSION: &str = "0.4.4";
