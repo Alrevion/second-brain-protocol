@@ -9,7 +9,8 @@
 //! are never indexed.
 
 use sb::{
-    audit, check, config, distill, gendocs, mcp, ops, pack, sandbox, search, store, update, VERSION,
+    audit, check, config, distill, gendocs, mcp, ops, pack, plugins_reg, sandbox, search, store,
+    update, VERSION,
 };
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -47,6 +48,10 @@ fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'stat
     match cmd {
         "init" | "check" | "doctor" | "serve" | "mcp-config" => Some((&[], &["root"])),
         "install" => Some((&[], &["sha256", "root"])),
+        "plugins" => Some((
+            &["no-exec", "refresh"],
+            &["type", "license", "limit", "root"],
+        )),
         "capture" => Some((&[], &["domain", "root"])),
         "put" => Some((&["stage-only", "verify-urls"], &["json", "file", "root"])),
         "promote" => Some((&[], &["domain", "depth", "root"])),
@@ -85,7 +90,7 @@ fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
         eprintln!(
             "usage: sb <command> [args]\ncommands: init capture put promote accept index search \
                    show neighbors impact hit run registry audit check doctor serve mcp-config distill \
-                   install hook gen-docs update"
+                   install plugins hook gen-docs update"
         );
         exit(2);
     });
@@ -484,6 +489,61 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 Ok(text) => {
                     println!("{}", text);
                 }
+                Err(e) => fail(&e),
+            }
+        }
+        "plugins" => {
+            let sub = args
+                .positional
+                .first()
+                .map(String::as_str)
+                .unwrap_or("search");
+            let refresh = args.flag("refresh");
+            let result = match sub {
+                "search" => {
+                    let query = if args.positional.len() > 1 {
+                        args.positional[1..].join(" ")
+                    } else {
+                        String::new()
+                    };
+                    let limit = args
+                        .value("limit")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(10);
+                    plugins_reg::search_plugins(
+                        &query,
+                        args.value("type").as_deref(),
+                        args.value("license").as_deref(),
+                        args.flag("no-exec"),
+                        limit,
+                        refresh,
+                    )
+                }
+                "info" => {
+                    if args.positional.len() < 2 {
+                        fail("usage: sb plugins info <id> [--refresh]");
+                    }
+                    plugins_reg::plugin_info(&args.positional[1], refresh)
+                }
+                _ => {
+                    // Treat `sb plugins <query>` as a shortcut for search.
+                    let query = args.positional.join(" ");
+                    let limit = args
+                        .value("limit")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .unwrap_or(10);
+                    plugins_reg::search_plugins(
+                        &query,
+                        args.value("type").as_deref(),
+                        args.value("license").as_deref(),
+                        args.flag("no-exec"),
+                        limit,
+                        refresh,
+                    )
+                }
+            };
+            match result {
+                Ok(text) => println!("{}", text),
                 Err(e) => fail(&e),
             }
         }

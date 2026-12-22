@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod model;
 pub mod ops;
 pub mod pack;
+pub mod plugins_reg;
 pub mod sandbox;
 pub mod search;
 pub mod store;
@@ -22,4 +23,4 @@ pub mod update;
 pub mod util;
 pub mod verify;
 
-pub const VERSION: &str = "0.4.5";
+pub const VERSION: &str = "0.4.6";

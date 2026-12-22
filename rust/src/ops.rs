@@ -909,8 +909,20 @@ pub fn cmd_accept(
             target_domain, target_domain
         ));
     }
+    let original_domain = model::get_string(&provisional, "domain");
+    let domain_changed = domain_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|d| d != original_domain)
+        .unwrap_or(false);
+    let mut effective_meta = meta.clone();
+    if domain_changed {
+        if let Some(obj) = effective_meta.as_object_mut() {
+            obj.insert("domain".into(), Value::String(target_domain.clone()));
+        }
+    }
     let dst_rel = format!("memory/{}/{}", target_domain, file_name);
-    let atom = model::expand(&dst_rel, &meta, &reg, &body);
+    let atom = model::expand(&dst_rel, &effective_meta, &reg, &body);
     let (errors, mut warnings) = model::validate(&atom, &reg);
     if !errors.is_empty() {
         return Err(format!(
@@ -990,7 +1002,20 @@ pub fn cmd_accept(
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    if std::fs::rename(&src, &dst).is_err() {
+    if domain_changed {
+        let obj = effective_meta
+            .as_object()
+            .ok_or_else(|| "malformed frontmatter object".to_string())?;
+        let mut lines = Vec::with_capacity(obj.len());
+        for (k, v) in obj {
+            let rendered = render_yaml_value(v)?;
+            lines.push(format!("{}: {}", k, rendered));
+        }
+        let body_sep = if body.starts_with('\n') { "\n" } else { "\n\n" };
+        let content = format!("---\n{}\n---{}{}", lines.join("\n"), body_sep, body);
+        std::fs::write(&dst, content).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&src).map_err(|e| e.to_string())?;
+    } else if std::fs::rename(&src, &dst).is_err() {
         std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
         std::fs::remove_file(&src).map_err(|e| e.to_string())?;
     }

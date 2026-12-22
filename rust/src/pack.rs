@@ -136,6 +136,7 @@ fn verify_archive_hash(
     // Auto-check sibling SHA256SUMS.txt on GitHub Release downloads (or local test mirrors).
     if let Some((dir_url, asset_name)) = url.rsplit_once('/') {
         let is_gh_release = url.contains("/releases/download/")
+            || url.contains("/releases/latest/download/")
             || (local_http_allowed()
                 && (url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")));
         if is_gh_release && !asset_name.is_empty() {
@@ -239,6 +240,18 @@ fn extract_tar_gz(bytes: &[u8], dest: &Path) -> Result<(), String> {
                         .map_err(|e| format!("install refused: extract error ({})", e))?;
                 if copied > MAX_EXTRACTED_BYTES {
                     return fail("extracted file exceeded size limit");
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(mode) = entry.header().mode() {
+                        if mode & 0o111 != 0 {
+                            let _ = std::fs::set_permissions(
+                                &out_path,
+                                std::fs::Permissions::from_mode(0o755),
+                            );
+                        }
+                    }
                 }
             }
             other => {
@@ -447,10 +460,43 @@ pub fn cmd_install_source(
     }
 
     // Local directory
+    let local_path = Path::new(trimmed);
+    if local_path.exists() {
+        if explicit_sha256.is_some() {
+            return fail("--sha256 applies only to remote archive installs");
+        }
+        return cmd_install(local_path, root);
+    }
+
+    // Bare registry plugin ID (e.g. `sb install formula-verifier`)
+    let is_bare_id = trimmed
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !trimmed.starts_with('-')
+        && !trimmed.ends_with('-');
+    if is_bare_id {
+        let (url, reg_sha) = crate::plugins_reg::resolve_download(trimmed)?;
+        let sha_to_use = explicit_sha256.unwrap_or(&reg_sha);
+        let bytes = download_bytes(&url, MAX_ARCHIVE_BYTES)?;
+        let hash_note = verify_archive_hash(&url, &bytes, Some(sha_to_use))?;
+        let tmp = make_temp_dir()?;
+        extract_tar_gz(&bytes, &tmp.0)?;
+        let pack_dir = resolve_unpacked_root(&tmp.0, None)?;
+        let mut out = cmd_install(&pack_dir, root)?;
+        out = format!(
+            "registry: {}\ndownloaded: {}\n{}{}",
+            trimmed,
+            url,
+            hash_note.map(|n| format!("{}\n", n)).unwrap_or_default(),
+            out
+        );
+        return Ok(out);
+    }
+
     if explicit_sha256.is_some() {
         return fail("--sha256 applies only to remote archive installs");
     }
-    cmd_install(Path::new(trimmed), root)
+    cmd_install(local_path, root)
 }
 
 fn plugin_manifests_under(dir: &Path) -> Vec<PathBuf> {
@@ -678,6 +724,16 @@ fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
             copy_tree(&from, &to)?;
         } else {
             std::fs::copy(&from, &to)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&from) {
+                    if meta.permissions().mode() & 0o111 != 0 {
+                        let _ =
+                            std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755));
+                    }
+                }
+            }
         }
     }
     Ok(())

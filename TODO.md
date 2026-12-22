@@ -1,6 +1,13 @@
 # SB — Second Brain Protocol TODO
 
-Updated: 2026-12-22 · Current release: `v0.4.5`
+Updated: 2026-12-22 · Current release: `v0.4.6`
+
+## Done in `v0.4.6` — Built-in Plugin Search & Bugfixes
+
+- [x] Built-in `sb plugins search|info`, bare-ID `sb install <id>`, and read-only MCP `find_plugin` backed by `Alrevion/sb-registry` (`index.json`, 24h cache).
+- [x] Preserved Unix executable bits (`0o755`) in `pack.rs` tar extraction and `copy_tree` (no manual `chmod +x` needed for verifier hooks).
+- [x] Auto-verify sibling `SHA256SUMS.txt` on `/releases/latest/download/` URLs.
+- [x] Fixed `sb accept --domain` to update `domain:` inside the moved atom's frontmatter.
 
 ## Done in `v0.4.5` — Remote Pack Downloads, Release Fix & Noncommercial License
 

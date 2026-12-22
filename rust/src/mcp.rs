@@ -185,6 +185,18 @@ fn tools() -> Value {
             },
             "required": ["ref"]
         })),
+        ("find_plugin", "Search the official SB plugin registry (read-only; compact 1-line projection). Never installs code automatically.", json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "type": {"type": "string", "description": "domain-card|verifier|connector|distiller|intake|retention|retriever|surface|pack"},
+                "license": {"type": "string"},
+                "no_exec": {"type": "boolean"},
+                "limit": {"type": "integer"},
+                "refresh": {"type": "boolean"}
+            },
+            "required": ["query"]
+        })),
     ];
     json!({"tools": tools.iter().map(|(name, description, schema)| json!({
         "name": name, "description": description, "inputSchema": schema,
@@ -455,6 +467,18 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             args.get("kind").and_then(Value::as_str),
             &default_scope(),
             args.get("local").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "find_plugin" => crate::plugins_reg::search_plugins(
+            &s("query"),
+            args.get("type").and_then(Value::as_str),
+            args.get("license").and_then(Value::as_str),
+            args.get("no_exec")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize,
+            args.get("refresh")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         ),
         _ => Err(format!("unknown tool '{}'", name)),
     }

@@ -4,6 +4,31 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.6] - 2026-12-22
+
+Built-in plugin registry search (`Alrevion/sb-registry`), bare-ID install, executable bit
+preservation, and `accept --domain` frontmatter fix.
+
+### Added
+- `rust/src/plugins_reg.rs`: built-in client reading `https://raw.githubusercontent.com/Alrevion/sb-registry/main/index.json`
+  by default (24h cache in `~/.sb/registry-index.json`, stale-cache offline fallback,
+  `SB_REGISTRY_URL` override).
+- CLI `sb plugins search <query> [--type ...] [--license ...] [--no-exec] [--limit N] [--refresh]`
+  and `sb plugins info <id>`.
+- `sb install <plugin-id> [vault]`: resolves bare plugin IDs from the registry, picks the matching
+  platform archive (or `any`), and enforces its pinned SHA-256 digest.
+- 18th MCP tool `find_plugin` (read-only; compact 1-line projection).
+- `rust/tests/v046.rs`: covers registry search/filters/info, bare-ID install with `+x` exec bit
+  preservation, `/releases/latest/download/` SHA-256 check, and `accept --domain` frontmatter update.
+
+### Fixed
+- `rust/src/pack.rs`: preserve Unix executable permissions (`0o755`) when extracting `.tar.gz`
+  archives and copying pack trees so verifier hooks run without manual `chmod +x`.
+- `rust/src/pack.rs`: auto-check sibling `SHA256SUMS.txt` on `/releases/latest/download/` URLs as
+  well as `/releases/download/`.
+- `rust/src/ops.rs`: `sb accept --domain` now rewrites `domain:` inside the moved atom's
+  frontmatter instead of leaving the previous domain.
+
 ## [0.4.5] - 2026-12-22
 
 Remote plugin/pack downloads (SHA-256 verified, traversal-safe), fixed macOS release builds, and
