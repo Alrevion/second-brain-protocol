@@ -21,9 +21,10 @@ pub const CLASSES: [&str; 6] = [
 pub const VERDICTS: [&str; 5] = ["degraded", "fails", "partial", "unresolved", "works"];
 pub const STABILITIES: [&str; 3] = ["env-bound", "invariant", "volatile"];
 pub const DEPTHS: [&str; 4] = ["L1", "L2", "L3", "L4"];
-pub const LIST_FIELDS: [&str; 7] = [
+pub const LIST_FIELDS: [&str; 8] = [
     "from",
     "src",
+    "src_archive",
     "links",
     "aliases",
     "tags",
@@ -162,24 +163,30 @@ pub fn walk_all(dir: &Path, out: &mut dyn FnMut(&Path)) {
     }
 }
 
+pub const EMBEDDED_TYPE_REGISTRY: &str = include_str!("../../schemas/type-registry.json");
+pub const EMBEDDED_ENVELOPE_SCHEMA: &str = include_str!("../../schemas/envelope.schema.json");
+pub const EMBEDDED_PLUGIN_SCHEMA: &str = include_str!("../../schemas/plugin.schema.json");
+
 pub fn load(root: &Path) -> Registry {
     let mut reg = Registry::default();
-    if let Some(core) = find_core_registry(root) {
-        match read_text(&core)
+    let parsed_core = if let Some(core) = find_core_registry(root) {
+        read_text(&core)
             .map_err(|e| e.to_string())
             .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()))
-        {
-            Ok(data) => {
-                if let Some(types) = data.get("types").and_then(Value::as_object) {
-                    for (k, v) in types {
-                        reg.types.insert(k.clone(), v.clone());
-                    }
+    } else {
+        serde_json::from_str::<Value>(EMBEDDED_TYPE_REGISTRY).map_err(|e| e.to_string())
+    };
+    match parsed_core {
+        Ok(data) => {
+            if let Some(types) = data.get("types").and_then(Value::as_object) {
+                for (k, v) in types {
+                    reg.types.insert(k.clone(), v.clone());
                 }
             }
-            Err(e) => reg
-                .errors
-                .push(format!("schemas/type-registry.json: {}", e)),
         }
+        Err(e) => reg
+            .errors
+            .push(format!("schemas/type-registry.json: {}", e)),
     }
     let entities = root.join("schemas").join("entities");
     if entities.is_dir() {
@@ -359,6 +366,20 @@ pub fn card_problems(card: &Value) -> Vec<String> {
                 .unwrap_or(false);
             if !ok {
                 problems.push("card env_required must be a list of non-empty key names".into());
+            }
+        }
+    }
+    if let Some(wf) = card.get("watch_for") {
+        if !wf.is_null() {
+            let ok = wf
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .all(|item| item.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
+                })
+                .unwrap_or(false);
+            if !ok {
+                problems.push("card watch_for must be a list of non-empty terms".into());
             }
         }
     }

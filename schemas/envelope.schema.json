@@ -147,9 +147,18 @@
       "type": "array",
       "items": { "type": "string" },
       "x-sb": {
-        "meaning": "provenance into Tier R (raw files, logs, letters)",
+        "meaning": "provenance into Tier R (raw files, logs, letters, URLs)",
         "default": "—",
         "stored": "observed/commitment/micro; protocols cite in §Evidence"
+      }
+    },
+    "src_archive": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "archive snapshot URLs (e.g. Wayback Machine) preserving dead external src links",
+        "default": "—",
+        "stored": "when an external src URL is unreachable and archived"
       }
     },
     "links": {

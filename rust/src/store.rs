@@ -42,6 +42,18 @@ fn normalize_ref(raw: &str) -> String {
     version_strip_re().replace_all(no_ext, "").to_string()
 }
 
+pub fn open_index_readonly(root: &Path) -> Result<Connection, String> {
+    let db = root.join(".sb").join("index.db");
+    if !db.is_file() {
+        return Err(format!(
+            "no index at '{}' — check the vault path or run `sb index <vault>`",
+            db.display()
+        ));
+    }
+    Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("cannot open '{}': {}", db.display(), e))
+}
+
 pub fn open_index(root: &Path) -> Connection {
     std::fs::create_dir_all(root.join(".sb")).ok();
     let conn = Connection::open(root.join(".sb").join("index.db")).expect("open index.db");
@@ -468,8 +480,10 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
         }
     }
 
-    // provenance graph: wiki-links + from + supersedes (typed edges, undirected at query time)
+    // provenance graph: wiki-links + from + links + supersedes + bipartite src edges
+    // (typed edges, undirected at query time). Rebuild cleanly so removed edges vanish.
     {
+        conn.execute("DELETE FROM links", []).ok();
         let mut stmt = conn
             .prepare("SELECT path, meta, shadowed FROM documents ORDER BY path")
             .unwrap();
@@ -547,6 +561,13 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
             {
                 targets.push(("from", parent));
             }
+            for linked in meta
+                .get("links")
+                .map(|v| as_list(Some(v)))
+                .unwrap_or_default()
+            {
+                targets.push(("link", linked));
+            }
             let sup = model::get_string(&meta, "supersedes");
             if !sup.is_empty() {
                 targets.push(("supersedes", sup));
@@ -560,6 +581,20 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
                         )
                         .ok();
                     }
+                }
+            }
+            for src_entry in meta
+                .get("src")
+                .map(|v| as_list(Some(v)))
+                .unwrap_or_default()
+            {
+                let prov = crate::verify::normalize_src_key(&src_entry);
+                if !prov.is_empty() && prov != *path {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO links(src, dst, kind) VALUES (?1,?2,'src')",
+                        params![path, prov],
+                    )
+                    .ok();
                 }
             }
         }

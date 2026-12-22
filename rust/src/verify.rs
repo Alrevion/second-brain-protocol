@@ -436,3 +436,60 @@ pub fn has_any_graph_link(atom: &Value, body: &str) -> bool {
         || !as_list(atom.get("supersedes")).is_empty()
         || !extract_wiki_links(body).is_empty()
 }
+
+/// Canonical provenance key used for bipartite `kind = 'src'` graph edges and
+/// sibling-atom discovery in `put`/`accept`.
+pub fn normalize_src_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || is_external_url(trimmed) {
+        return trimmed.to_string();
+    }
+    let stripped = trimmed.strip_prefix("./").unwrap_or(trimmed);
+    stripped.trim_end_matches('/').to_string()
+}
+
+/// Finds existing atoms in `memory/` or `staging/` that share at least one
+/// normalized `src` provenance entry with `src_list`, excluding `exclude_rel`.
+pub fn find_src_siblings(root: &Path, src_list: &[String], exclude_rel: &str) -> Vec<String> {
+    let want: std::collections::BTreeSet<String> = src_list
+        .iter()
+        .map(|s| normalize_src_key(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if want.is_empty() {
+        return Vec::new();
+    }
+    let reg = model::load(root);
+    let mut hits: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for dir_name in ["memory", "staging"] {
+        let dir = root.join(dir_name);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_md(&dir, root, &mut files);
+        for (rel, path) in files {
+            if rel == exclude_rel {
+                continue;
+            }
+            let Ok(text) = read_text(&path) else {
+                continue;
+            };
+            let Ok((meta, body)) = parse(&text) else {
+                continue;
+            };
+            let atom = model::expand(&rel, &meta, &reg, &body);
+            let shared = as_list(atom.get("src"))
+                .into_iter()
+                .map(|s| normalize_src_key(&s))
+                .any(|k| !k.is_empty() && want.contains(&k));
+            if shared {
+                let id = model::get_string(&atom, "id");
+                if !id.is_empty() {
+                    hits.insert(id);
+                }
+            }
+        }
+    }
+    hits.into_iter().collect()
+}

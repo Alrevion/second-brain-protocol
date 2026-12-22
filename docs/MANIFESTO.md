@@ -318,20 +318,26 @@ by code:
    via `sb hit` **after the gate passes** (class + freshness + applicability), (b) a filed
    protocol/micro-note (L2–L4), or (c) a run-log entry for declared-L1 answers. Own-record answers
    exit with the class label and provenance and require an explicit `--own`. Seeds never exit.
-2. **Write-back gate** — the write tool accepts an atom only if the expanded frontmatter
-   validates against `schemas/envelope.schema.json` + the type registry (verdict ⇒ conf,
-   volatile ⇒ recheck unless due/current, env-bound ⇒ env, invariant ⇒ basis or observed,
-   version > 1 ⇒ non-empty `changes[]`, duplicate (id, version) rejected, class upgrades
-   rejected, plugin producers never verified). **Receipt rule**: a write is confirmed only after
-   the tool response is checked AND the stored artifact re-read — "I remembered" without a
-   verified artifact is a process defect.
-3. **Staging** — unattended/background/intake writes land in `staging/` for review; acceptance
-   resets `status` to the type default and moves the atom into Tier A. Staging is a queue, not a
-   landfill: atoms of class `observed`/`commitment` produced by an intake whose `emits` whitelist
-   covers them may be **auto-accepted** when `src` resolves, with a sampled audit (1 in 20).
-   `verified` never auto-accepts. This policy is enforced from M1, when intake plugins ship;
-   until then acceptance is manual review. Without it, intake volume turns review into the
-   bottleneck and the push contour dies of review debt.
+2. **Write-back gate** — `sb put` (closed JSON/MCP write gate, `additionalProperties: false`)
+   and `sb check` accept an atom only if the expanded frontmatter validates against
+   `schemas/envelope.schema.json` + the type registry (verdict ⇒ conf, volatile ⇒ recheck unless
+   due/current, env-bound ⇒ env + domain card `env_required`, invariant ⇒ basis or observed,
+   version > 1 ⇒ non-empty `changes[]`, duplicate stem or `(id, version)` rejected across
+   `memory/**` and `staging/**`, class upgrades rejected, plugin producers never verified, local
+   `src` verified offline, broken `from`/`links`/`supersedes` rejected, monotonic `local`/`scope`
+   type-property propagation enforced over `from`). `store::index_vault` re-validates every atom at
+   index time, skipping/evicting invalid direct writes. Optional `--verify-urls` checks external
+   URLs with Wayback Machine fallback (`src_archive` stores snapshots). **Receipt rule**: a write is
+   confirmed only after the tool response is checked AND the stored artifact re-read — "I remembered"
+   without a verified artifact is a process defect.
+3. **Staging & confirmation tracks** — flat `staging/<file>.md` is the canonical quarantine layout
+   (readers walk recursively). `put` auto-accepts non-private `seed`, `event`, `micro`, `synthesis`,
+   `contact`, `company`, and `deal` atoms straight to `memory/<domain>/` + re-indexes; `cls: verified`
+   protocols always stage and require `status: done`, a decisive verdict, evidence, and
+   `confirm_verified=true` (`--confirm-verified`); `decision`, `value`, `commitment`, and
+   `scope: private` records always stage for `confirm_personal=true` (`--confirm-personal`).
+   Teams can set `mcp_allow_confirm: false` in `sb.yaml`/`.sb/config.yaml` to keep confirmation
+   strictly CLI-only. `verified` never auto-accepts.
 4. **CI check** — `sb check` catches unparseable frontmatter, drifted fields, broken manifests,
    registry collisions, concurrent version conflicts, expired volatile facts, stale indexes;
    `sb gen-docs --check` catches documentation drift from the schemas; `tests/` carries the gate
@@ -401,12 +407,16 @@ sparse-on-disk, compact-in-context delivery.
 
 ## 14. Facade & positioning
 
-`sb init` (vault skeleton) · `sb capture "…"` (zero-friction push) · `sb ask "…"` (the loop, run by
-the agent via MCP — not a CLI verb) · `sb show` / `sb audit` (inspection and double-loop metrics) ·
-`sb doctor` (environment + smoke test). Positioning: **the first agent-native second brain with
-epistemic hygiene** — raw ideas, working CRM and verified facts live in one Markdown repository and
-do not poison each other. SB sits next to Obsidian/Cursor/Hermes as their verifiable memory, not
-instead of them.
+`sb init` (vault skeleton with embedded default schemas) · `sb capture "…"` (zero-friction push) ·
+`sb put` (closed validated write gate) · `sb ask "…"` (the loop, run by the agent via MCP — not a
+CLI verb) · `sb neighbors` / `sb impact` (typed graph & reverse blast-radius over `wiki`, `from`,
+`link`, `supersedes`, and bipartite `src` edges) · `sb show` / `sb audit` (inspection and
+double-loop metrics) · `sb doctor` (environment + smoke test). All CLI commands accept
+`--root <vault>`, reject unknown flags, and keep read-only commands strictly side-effect free (no
+auto-created `.sb/`). Canonical `memory/` style is compact, telegraphic English (`ENVELOPE.md` §9).
+Positioning: **the first agent-native second brain with epistemic hygiene** — raw ideas, working
+CRM and verified facts live in one Markdown repository and do not poison each other. SB sits next
+to Obsidian/Cursor/Hermes as their verifiable memory, not instead of them.
 
 ## 15. Reserved & deferred (by design)
 

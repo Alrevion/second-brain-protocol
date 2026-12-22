@@ -39,23 +39,42 @@ struct Args {
 
 type HashMap = std::collections::HashMap<String, Vec<String>>;
 
-/// Flags that take no value (argparse store_true equivalents). Every other
-/// `--name` consumes the next token as its value (or `--name=value` inline).
-const BOOL_FLAGS: [&str; 13] = [
-    "embed",
-    "history",
-    "local",
-    "l0",
-    "cards",
-    "own",
-    "check",
-    "confirm-verified",
-    "confirm-personal",
-    "stage-only",
-    "verified",
-    "unverified",
-    "verify-urls",
-];
+/// Per-command allowed `(bool_flags, value_flags)`. Unknown flags are rejected
+/// loudly instead of silently shifting positional arguments.
+fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    match cmd {
+        "init" | "check" | "doctor" | "serve" | "mcp-config" | "install" => Some((&[], &["root"])),
+        "capture" => Some((&[], &["domain", "root"])),
+        "put" => Some((&["stage-only", "verify-urls"], &["json", "file", "root"])),
+        "promote" => Some((&[], &["domain", "depth", "root"])),
+        "accept" => Some((
+            &["confirm-verified", "confirm-personal", "verify-urls"],
+            &["domain", "root"],
+        )),
+        "index" => Some((&["embed"], &["include", "root"])),
+        "search" => Some((
+            &["history", "local", "l0", "cards", "verified", "unverified"],
+            &[
+                "domain", "type", "cls", "verdict", "depth", "scope", "limit", "env", "param",
+                "root",
+            ],
+        )),
+        "show" => Some((&["local"], &["scope", "root"])),
+        "neighbors" => Some((&["local"], &["depth", "kind", "scope", "root"])),
+        "impact" => Some((&["local"], &["depth", "scope", "root"])),
+        "hit" => Some((&["own", "local"], &["param", "env", "scope", "root"])),
+        "run" => Some((&[], &["depth", "question", "refs", "root"])),
+        "registry" => Some((&[], &["write", "root"])),
+        "audit" => Some((&["verify-urls"], &["stale-days", "root"])),
+        "distill" => Some((
+            &[],
+            &["run", "file", "plugin", "domain", "refs", "depth", "root"],
+        )),
+        "hook" => Some((&[], &["root"])),
+        "gen-docs" => Some((&["check"], &["root"])),
+        _ => None,
+    }
+}
 
 fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
     let cmd = it.next().unwrap_or_else(|| {
@@ -66,6 +85,7 @@ fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
         );
         exit(2);
     });
+    let allowed = allowed_flags(&cmd);
     let mut args = Args {
         positional: Vec::new(),
         flags: HashMap::new(),
@@ -76,25 +96,48 @@ fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
             args.flags.entry(k).or_default().push(arg);
             continue;
         }
+        // For `sb hook <plugin> <hook> [args...]`, pass trailing args straight through.
+        if cmd == "hook" && args.positional.len() >= 2 {
+            args.positional.push(arg);
+            continue;
+        }
         if let Some(name) = arg.strip_prefix("--") {
             let (name, inline) = match name.split_once('=') {
                 Some((n, v)) => (n.to_string(), Some(v.to_string())),
                 None => (name.to_string(), None),
             };
-            match inline {
-                Some(v) => {
-                    args.flags.entry(name).or_default().push(v);
+            if let Some((bools, vals)) = allowed {
+                let is_bool = bools.contains(&name.as_str());
+                let is_val = vals.contains(&name.as_str());
+                if !is_bool && !is_val {
+                    fail(&format!("unknown flag '--{}' for command '{}'", name, cmd));
                 }
-                None if BOOL_FLAGS.contains(&name.as_str()) => {
-                    args.flags.entry(name).or_default();
+                match inline {
+                    Some(v) => {
+                        if is_bool {
+                            fail(&format!(
+                                "flag '--{}' takes no value for command '{}'",
+                                name, cmd
+                            ));
+                        }
+                        args.flags.entry(name).or_default().push(v);
+                    }
+                    None if is_bool => {
+                        args.flags.entry(name).or_default();
+                    }
+                    None => {
+                        key = Some(name);
+                    }
                 }
-                None => {
-                    key = Some(name);
-                }
+            } else {
+                args.positional.push(arg);
             }
         } else {
             args.positional.push(arg);
         }
+    }
+    if let Some(k) = key {
+        fail(&format!("missing value for '--{}'", k));
     }
     (cmd, args)
 }
@@ -147,7 +190,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 fail("usage: sb capture \"text\" [VAULT] [--domain D]");
             }
             let text = args.pos(0);
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let domain = args.value("domain").unwrap_or_else(|| "inbox".into());
             match ops::cmd_capture(&vault, &text, &domain) {
                 Ok(out) => println!("{}", out),
@@ -180,7 +223,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             if args.positional.len() < 2 {
                 fail("usage: sb promote <seed> \"question\" [VAULT] [--domain D] [--depth L]");
             }
-            let vault = PathBuf::from(args.pos(2));
+            let vault = vault_at(&args, 2);
             let cfg = config::load(&vault);
             match ops::cmd_promote(
                 &vault,
@@ -199,7 +242,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             if args.positional.is_empty() {
                 fail("usage: sb accept <staged-ref> [VAULT] [--domain D] [--confirm-verified] [--confirm-personal] [--verify-urls]");
             }
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             match ops::cmd_accept(
                 &vault,
                 &args.pos(0),
@@ -221,7 +264,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 fail("usage: sb search \"query\" [VAULT] [filters]");
             }
             let query = args.pos(0);
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let mut filters = std::collections::HashMap::new();
             for f in ["domain", "type", "cls", "verdict", "depth"] {
                 if let Some(v) = args.value(f) {
@@ -286,7 +329,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
         }
         "show" => {
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let scope = args
                 .value("scope")
                 .unwrap_or_else(|| config::load(&vault).scope);
@@ -299,7 +342,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             if args.positional.is_empty() {
                 fail("usage: sb neighbors <ref> [VAULT] [--depth N] [--kind K] [--scope S] [--local]");
             }
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let scope = args
                 .value("scope")
                 .unwrap_or_else(|| config::load(&vault).scope);
@@ -323,7 +366,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             if args.positional.is_empty() {
                 fail("usage: sb impact <ref> [VAULT] [--depth N] [--scope S] [--local]");
             }
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let scope = args
                 .value("scope")
                 .unwrap_or_else(|| config::load(&vault).scope);
@@ -337,7 +380,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
         }
         "hit" => {
-            let vault = PathBuf::from(args.pos(1));
+            let vault = vault_at(&args, 1);
             let scope = args
                 .value("scope")
                 .unwrap_or_else(|| config::load(&vault).scope);
@@ -372,7 +415,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         }
         "registry" => {
             match search::registry(
-                &PathBuf::from(args.pos(1)),
+                &vault_at(&args, 1),
                 &args.pos(0),
                 args.value("write").as_deref(),
             ) {
@@ -424,7 +467,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         }
         "install" => {
             let src = PathBuf::from(&args.pos(0));
-            match pack::cmd_install(&src, &PathBuf::from(args.pos(1))) {
+            match pack::cmd_install(&src, &vault_at(&args, 1)) {
                 Ok(text) => {
                     println!("{}", text);
                 }
@@ -435,7 +478,10 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             if args.positional.len() < 2 {
                 fail("usage: sb hook <plugin> <hook> [args...] (run inside the vault)");
             }
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let cwd = args
+                .value("root")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             match sandbox::cmd_hook(&cwd, &args.pos(0), &args.pos(1), &args.positional[2..]) {
                 Ok((text, code)) => {
                     print!("{}", text);
@@ -455,7 +501,14 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
     }
 }
 
-/// Default vault root: first positional or ".".
+/// Default vault root: `--root` override, else first positional or ".".
 fn root_of(args: &Args) -> PathBuf {
-    PathBuf::from(args.pos(0))
+    vault_at(args, 0)
+}
+
+/// Vault root override (`--root <vault>`) with positional fallback.
+fn vault_at(args: &Args, index: usize) -> PathBuf {
+    args.value("root")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(args.pos(index)))
 }

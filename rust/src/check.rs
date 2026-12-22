@@ -2,7 +2,7 @@
 
 use crate::frontmatter::{as_list, parse};
 use crate::model;
-use crate::store::open_index;
+use crate::store::open_index_readonly;
 use crate::util::read_text;
 use crate::util::sha256_file;
 use regex::Regex;
@@ -567,7 +567,13 @@ fn check_stale_index(root: &Path, state: &mut GateState, atoms: &[Value]) {
         state.line("note: no index — run `sb index .` for drift alarms");
         return;
     }
-    let conn = open_index(root);
+    let conn = match open_index_readonly(root) {
+        Ok(c) => c,
+        Err(e) => {
+            state.line(&format!("note: {}", e));
+            return;
+        }
+    };
     let mut indexed: HashMap<String, String> = HashMap::new();
     {
         let mut stmt = conn.prepare("SELECT path, hash FROM documents").unwrap();
@@ -718,6 +724,62 @@ fn check_lineage_properties(atoms: &[Value], state: &mut GateState) {
     }
 }
 
+fn check_duplicate_stems(atoms: &[Value], state: &mut GateState) {
+    let mut by_stem: HashMap<String, String> = HashMap::new();
+    let mut by_id_ver: HashMap<(String, i64), String> = HashMap::new();
+    let mut warned: HashSet<(String, String)> = HashSet::new();
+    for atom in atoms {
+        let rel = model::get_string(atom, "_rel");
+        if !rel.starts_with("memory/") && !rel.starts_with("staging/") {
+            continue;
+        }
+        let stem = Path::new(&rel)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if !stem.is_empty() {
+            if let Some(prev) = by_stem.get(&stem) {
+                if prev != &rel {
+                    let mut pair = [prev.clone(), rel.clone()];
+                    pair.sort();
+                    if warned.insert((pair[0].clone(), pair[1].clone())) {
+                        state.warn(
+                            &rel,
+                            &[format!(
+                                "duplicate filename stem '{}' also exists at {} (possible split record)",
+                                stem, prev
+                            )],
+                        );
+                    }
+                }
+            } else {
+                by_stem.insert(stem, rel.clone());
+            }
+        }
+        let id = model::get_string(atom, "id");
+        let ver = atom.get("version").and_then(Value::as_i64).unwrap_or(1);
+        if !id.is_empty() {
+            if let Some(prev) = by_id_ver.get(&(id.clone(), ver)) {
+                if prev != &rel {
+                    let mut pair = [prev.clone(), rel.clone()];
+                    pair.sort();
+                    if warned.insert((pair[0].clone(), pair[1].clone())) {
+                        state.warn(
+                            &rel,
+                            &[format!(
+                                "duplicate id/version '{} v{}' also exists at {}",
+                                id, ver, prev
+                            )],
+                        );
+                    }
+                }
+            } else {
+                by_id_ver.insert((id, ver), rel.clone());
+            }
+        }
+    }
+}
+
 /// Returns (output, exit_code).
 pub fn cmd_check(root: &Path) -> (String, i32) {
     let mut state = GateState {
@@ -741,6 +803,7 @@ pub fn cmd_check(root: &Path) -> (String, i32) {
     let atoms = check_atoms(root, &reg, &mut state);
     check_stale_index(root, &mut state, &atoms);
     check_identities(&atoms, &mut state);
+    check_duplicate_stems(&atoms, &mut state);
     check_domains(&atoms, &reg, &mut state);
     check_lineage_properties(&atoms, &mut state);
     state.line(&format!(

@@ -89,6 +89,7 @@ fn tools() -> Value {
                 "inherited": {"type": "array", "items": {"type": "string"}},
                 "changes": {"type": "array", "items": {"type": "string"}},
                 "src": {"type": "array", "items": {"type": "string"}},
+                "src_archive": {"type": "array", "items": {"type": "string"}, "description": "archive snapshot URLs (e.g. Wayback) for dead external src links"},
                 "links": {"type": "array", "items": {"type": "string"}},
                 "aliases": {"type": "array", "items": {"type": "string"}},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -173,12 +174,12 @@ fn tools() -> Value {
             },
             "required": ["ref"]
         })),
-        ("neighbors", "Inspect incoming/outgoing typed links (wiki, from, supersedes) around an atom", json!({
+        ("neighbors", "Inspect incoming/outgoing typed links (wiki, from, supersedes, link, src) around an atom or provenance path/URL", json!({
             "type": "object",
             "properties": {
                 "ref": {"type": "string"},
                 "depth": {"type": "integer", "description": "hop depth 1..=5 (default 1)"},
-                "kind": {"type": "string", "enum": ["wiki", "from", "supersedes"]},
+                "kind": {"type": "string", "enum": ["wiki", "from", "supersedes", "link", "src"]},
                 "scope": {"type": "string"},
                 "local": {"type": "boolean"}
             },
@@ -413,20 +414,33 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
                 .trim_end()
                 .to_string())
         }
-        "accept" => crate::ops::cmd_accept(
-            root,
-            &s("ref"),
-            args.get("domain").and_then(Value::as_str),
-            args.get("confirm_verified")
+        "accept" => {
+            let confirm_verified = args
+                .get("confirm_verified")
                 .and_then(Value::as_bool)
-                .unwrap_or(false),
-            args.get("confirm_personal")
+                .unwrap_or(false);
+            let confirm_personal = args
+                .get("confirm_personal")
                 .and_then(Value::as_bool)
-                .unwrap_or(false),
-            args.get("verify_urls")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        ),
+                .unwrap_or(false);
+            if !cfg.mcp_allow_confirm && (confirm_verified || confirm_personal) {
+                return Err(
+                    "refused: mcp_allow_confirm is false — confirm via CLI `sb accept \
+                     --confirm-verified` / `--confirm-personal`"
+                        .into(),
+                );
+            }
+            crate::ops::cmd_accept(
+                root,
+                &s("ref"),
+                args.get("domain").and_then(Value::as_str),
+                confirm_verified,
+                confirm_personal,
+                args.get("verify_urls")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            )
+        }
         "impact" => search::impact(
             root,
             &s("ref"),

@@ -8,7 +8,7 @@ use crate::config;
 use crate::embed::{cosine_similarity, decode_vec, Embedder};
 use crate::frontmatter::as_list;
 use crate::model;
-use crate::store::{open_index, open_state};
+use crate::store::{open_index_readonly, open_state};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -237,7 +237,7 @@ pub fn search(root: &Path, query: &str, opts: &SearchOpts) -> Result<Outcome, St
     if opts.verified_only && opts.unverified_only {
         return Err("cannot set both verified_only and unverified_only".into());
     }
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let session = session_scope(&opts.scope)?;
     let today = crate::util::today_iso();
 
@@ -554,16 +554,50 @@ pub fn neighbors(
     scope: &str,
     session_local: bool,
 ) -> Result<String, String> {
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let session = session_scope(scope)?;
     if let Some(k) = kind_filter {
-        if !matches!(k, "wiki" | "from" | "supersedes") {
-            return Err(format!("bad --kind '{}' (wiki | from | supersedes)", k));
+        if !matches!(k, "wiki" | "from" | "supersedes" | "link" | "src") {
+            return Err(format!(
+                "bad --kind '{}' (wiki | from | supersedes | link | src)",
+                k
+            ));
         }
     }
-    let Some(start) = resolve(&conn, reference) else {
+    let prov_start = {
+        let key = crate::verify::normalize_src_key(reference);
+        if key.is_empty() {
+            None
+        } else {
+            let exists = conn
+                .query_row(
+                    "SELECT 1 FROM links WHERE dst=?1 AND kind='src' LIMIT 1",
+                    params![key],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if exists {
+                Some(key)
+            } else {
+                None
+            }
+        }
+    };
+    let start = if let Some(p) = resolve(&conn, reference) {
+        p
+    } else if let Some(p) = prov_start.clone() {
+        p
+    } else {
         return Err(format!("no atom matching '{}' — run `sb index`", reference));
     };
+    let is_prov_start = prov_start.as_deref() == Some(start.as_str())
+        && conn
+            .query_row(
+                "SELECT 1 FROM documents WHERE path=?1",
+                params![start],
+                |_| Ok(()),
+            )
+            .is_err();
     let doc_meta = |path: &str| -> Option<(String, String, bool, String)> {
         let meta_json: String = conn
             .query_row(
@@ -579,21 +613,26 @@ pub fn neighbors(
         let sc = model::get_str(&atom, "scope").unwrap_or("work").to_string();
         Some((id, cls, is_local, sc))
     };
-    let Some((start_id, _, start_local, start_scope)) = doc_meta(&start) else {
-        return Err(format!("no atom matching '{}' — run `sb index`", reference));
+    let start_id = if is_prov_start {
+        start.clone()
+    } else {
+        let Some((sid, _, start_local, start_scope)) = doc_meta(&start) else {
+            return Err(format!("no atom matching '{}' — run `sb index`", reference));
+        };
+        if start_local && !session_local {
+            return Err(format!(
+                "atom '{}' is local-only — run in a local session",
+                reference
+            ));
+        }
+        if !scope_allows(&start_scope, &session) {
+            return Err(format!(
+                "atom '{}' is outside this session's scope",
+                reference
+            ));
+        }
+        sid
     };
-    if start_local && !session_local {
-        return Err(format!(
-            "atom '{}' is local-only — run in a local session",
-            reference
-        ));
-    }
-    if !scope_allows(&start_scope, &session) {
-        return Err(format!(
-            "atom '{}' is outside this session's scope",
-            reference
-        ));
-    }
 
     let edges: Vec<(String, String, String)> = conn
         .prepare("SELECT src, dst, kind FROM links ORDER BY src, dst, kind")
@@ -641,12 +680,17 @@ pub fn neighbors(
             if other == &start_path {
                 continue;
             }
-            let Some((nid, cls, is_local, sc)) = doc_meta(other) else {
-                continue;
+            let (nid, cls) = if kind == "src" && dir == "out" {
+                (other.clone(), "provenance".to_string())
+            } else {
+                let Some((nid, cls, is_local, sc)) = doc_meta(other) else {
+                    continue;
+                };
+                if (is_local && !session_local) || !scope_allows(&sc, &session) {
+                    continue;
+                }
+                (nid, cls)
             };
-            if (is_local && !session_local) || !scope_allows(&sc, &session) {
-                continue;
-            }
             if seen_edges.insert((other.clone(), dir, kind.clone())) {
                 found.push((next_hop, dir, kind.clone(), nid, cls, other.clone()));
             }
@@ -689,36 +733,51 @@ pub fn impact(
     scope: &str,
     session_local: bool,
 ) -> Result<String, String> {
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let session = session_scope(scope)?;
     let depth = max_depth.clamp(1, 5);
-    let Some(start_path) = resolve(&conn, reference) else {
-        return Err(format!("no atom matching '{}' — run `sb index`", reference));
+    let (start_path, start_id) = if let Some(p) = resolve(&conn, reference) {
+        let start_meta_json: String = conn
+            .query_row(
+                "SELECT meta FROM documents WHERE path=?1",
+                params![p],
+                |r| r.get(0),
+            )
+            .map_err(|_| format!("no atom matching '{}' — run `sb index`", reference))?;
+        let start_atom: Value = serde_json::from_str(&start_meta_json).unwrap_or(json!({}));
+        if model::truthy(start_atom.get("local")) && !session_local {
+            return Err(format!(
+                "atom '{}' is local-only — run in a local session",
+                reference
+            ));
+        }
+        if !scope_allows(
+            model::get_str(&start_atom, "scope").unwrap_or("work"),
+            &session,
+        ) {
+            return Err(format!(
+                "atom '{}' is outside this session's scope",
+                reference
+            ));
+        }
+        let sid = model::get_string(&start_atom, "id");
+        (p, sid)
+    } else {
+        let key = crate::verify::normalize_src_key(reference);
+        let is_prov = !key.is_empty()
+            && conn
+                .query_row(
+                    "SELECT 1 FROM links WHERE dst=?1 AND kind='src' LIMIT 1",
+                    params![key],
+                    |_| Ok(()),
+                )
+                .is_ok();
+        if is_prov {
+            (key.clone(), key)
+        } else {
+            return Err(format!("no atom matching '{}' — run `sb index`", reference));
+        }
     };
-    let start_meta_json: String = conn
-        .query_row(
-            "SELECT meta FROM documents WHERE path=?1",
-            params![start_path],
-            |r| r.get(0),
-        )
-        .map_err(|_| format!("no atom matching '{}' — run `sb index`", reference))?;
-    let start_atom: Value = serde_json::from_str(&start_meta_json).unwrap_or(json!({}));
-    if model::truthy(start_atom.get("local")) && !session_local {
-        return Err(format!(
-            "atom '{}' is local-only — run in a local session",
-            reference
-        ));
-    }
-    if !scope_allows(
-        model::get_str(&start_atom, "scope").unwrap_or("work"),
-        &session,
-    ) {
-        return Err(format!(
-            "atom '{}' is outside this session's scope",
-            reference
-        ));
-    }
-    let start_id = model::get_string(&start_atom, "id");
     let edges: Vec<(String, String, String)> =
         match conn.prepare("SELECT src, dst, kind FROM links") {
             Ok(mut stmt) => stmt
@@ -747,8 +806,9 @@ pub fn impact(
     visited.insert(start_path.clone());
     let mut frontier = std::collections::VecDeque::new();
     frontier.push_back((start_path.clone(), 0usize));
-    let mut seen_entries = std::collections::HashSet::new();
-    let mut found: Vec<(usize, String, Value, String)> = Vec::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut by_dep: HashMap<String, (usize, std::collections::BTreeSet<String>, Value, String)> =
+        HashMap::new();
     let mut superseded_by: Vec<String> = Vec::new();
 
     while let Some((cur, hop)) = frontier.pop_front() {
@@ -774,8 +834,16 @@ pub fn impact(
                     superseded_by.push(sid);
                 }
             }
-            if seen_entries.insert((src.clone(), kind.clone())) {
-                found.push((next_hop, kind.clone(), atom, title));
+            if let Some(entry) = by_dep.get_mut(src) {
+                if next_hop < entry.0 {
+                    entry.0 = next_hop;
+                }
+                entry.1.insert(kind.clone());
+            } else {
+                order.push(src.clone());
+                let mut kinds = std::collections::BTreeSet::new();
+                kinds.insert(kind.clone());
+                by_dep.insert(src.clone(), (next_hop, kinds, atom, title));
             }
             if visited.insert(src.clone()) {
                 frontier.push_back((src.clone(), next_hop));
@@ -783,7 +851,7 @@ pub fn impact(
         }
     }
 
-    if found.is_empty() {
+    if order.is_empty() {
         return Ok(format!(
             "no downstream atoms depend on {} (depth={})",
             start_id, depth
@@ -797,32 +865,39 @@ pub fn impact(
             v
         }
     };
-    let n_ver = found
+    let n_ver = order
         .iter()
-        .filter(|(_, _, atom, _)| model::get_string(atom, "cls") == "verified")
+        .filter(|p| {
+            by_dep
+                .get(*p)
+                .map(|(_, _, atom, _)| model::get_string(atom, "cls") == "verified")
+                .unwrap_or(false)
+        })
         .count();
     let mut lines = vec![format!(
         "impact of {} (depth={}, {} dependent(s): {} verified, {} unverified):",
         start_id,
         depth,
-        found.len(),
+        order.len(),
         n_ver,
-        found.len() - n_ver
+        order.len() - n_ver
     )];
     if !superseded_by.is_empty() {
         lines.push(format!("  superseded by: {}", superseded_by.join(", ")));
     }
-    for (hop, kind, atom, title) in &found {
+    for p in &order {
+        let (hop, kinds, atom, title) = &by_dep[p];
         let cls = or_dash(atom, "cls");
-        let marker = if cls == "verified" && matches!(kind.as_str(), "from" | "wiki") {
-            " ! re-validate"
-        } else {
-            ""
-        };
+        let needs_reval = cls == "verified"
+            && kinds
+                .iter()
+                .any(|k| matches!(k.as_str(), "from" | "wiki" | "link" | "src"));
+        let marker = if needs_reval { " ! re-validate" } else { "" };
+        let kind_list: Vec<&str> = kinds.iter().map(String::as_str).collect();
         lines.push(format!(
             "  h{} [{}] {} | {} | {} | {} | {} | {}{}",
             hop,
-            kind,
+            kind_list.join(", "),
             or_dash(atom, "id"),
             cls,
             or_dash(atom, "stability"),
@@ -841,7 +916,7 @@ pub fn show(
     scope: &str,
     session_local: bool,
 ) -> Result<String, String> {
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let session = session_scope(scope)?;
     let Some(path) = resolve(&conn, reference) else {
         return Err(format!("no atom matching '{}' — run `sb index`", reference));
@@ -880,7 +955,7 @@ pub fn hit(
 ) -> Result<String, String> {
     // Register an L0 exit — only after the gate passes.
     let today = crate::util::today_iso();
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let session = session_scope(scope)?;
     let Some(path) = resolve(&conn, reference) else {
         return Err(format!("no atom matching '{}' — run `sb index`", reference));
@@ -990,23 +1065,55 @@ pub fn run(root: &Path, depth: &str, question: &str, refs: &str) -> Result<Strin
 }
 
 pub fn registry(root: &Path, domain: &str, write_path: Option<&str>) -> Result<String, String> {
-    let conn = open_index(root);
+    let conn = open_index_readonly(root)?;
     let mut stmt = conn
-        .prepare("SELECT path, meta, mtime FROM documents WHERE shadowed=0")
+        .prepare("SELECT path, title, meta, mtime FROM documents WHERE shadowed=0")
         .map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String, f64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let rows: Vec<(String, String, String, f64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
         .collect();
+    let domain_paths: std::collections::HashSet<String> = rows
+        .iter()
+        .filter(|(_p, _t, mj, _m)| {
+            let meta: Value = serde_json::from_str(mj).unwrap_or(json!({}));
+            model::get_string(&meta, "domain") == domain
+        })
+        .map(|(p, _, _, _)| p.clone())
+        .collect();
+    let linked_to_domain: std::collections::HashSet<String> = conn
+        .prepare(
+            "SELECT src, dst, kind FROM links WHERE kind IN ('wiki','from','link','supersedes')",
+        )
+        .map(|mut s| {
+            s.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map(|it| {
+                let mut set = std::collections::HashSet::new();
+                for (src, dst, _k) in it.filter_map(Result::ok) {
+                    if domain_paths.contains(&dst) {
+                        set.insert(src);
+                    } else if domain_paths.contains(&src) {
+                        set.insert(dst);
+                    }
+                }
+                set
+            })
+            .unwrap_or_default()
+        })
+        .unwrap_or_default();
     let mut methods: Vec<(String, String, String, Option<f64>, String, String)> = Vec::new();
-    for (_path, meta_json, mtime) in rows {
+    let mut mechanisms: Vec<(String, String, String, String, String)> = Vec::new();
+    let mut seen_mech = std::collections::HashSet::new();
+    for (path, title, meta_json, mtime) in rows {
         let meta: Value = serde_json::from_str(&meta_json).unwrap_or(json!({}));
-        if model::get_string(&meta, "domain") != domain
-            || model::get_string(&meta, "method").is_empty()
-        {
-            continue;
-        }
+        let atom_domain = model::get_string(&meta, "domain");
         let date_text = if !model::get_string(&meta, "date").is_empty() {
             model::get_string(&meta, "date")
         } else if mtime > 0.0 {
@@ -1014,16 +1121,39 @@ pub fn registry(root: &Path, domain: &str, write_path: Option<&str>) -> Result<S
         } else {
             "0".into()
         };
-        methods.push((
-            date_text,
-            model::get_string(&meta, "method"),
-            model::get_string(&meta, "verdict"),
-            meta.get("conf").and_then(Value::as_f64),
-            model::get_string(&meta, "id"),
-            model::get_string(&meta, "transfer"),
-        ));
+        if atom_domain == domain && !model::get_string(&meta, "method").is_empty() {
+            methods.push((
+                date_text.clone(),
+                model::get_string(&meta, "method"),
+                model::get_string(&meta, "verdict"),
+                meta.get("conf").and_then(Value::as_f64),
+                model::get_string(&meta, "id"),
+                model::get_string(&meta, "transfer"),
+            ));
+            continue;
+        }
+        let is_mech = as_list(meta.get("tags"))
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("mechanism"));
+        if is_mech && (atom_domain == domain || linked_to_domain.contains(&path)) {
+            let doc_id = model::get_string(&meta, "id");
+            if !doc_id.is_empty() && seen_mech.insert(doc_id.clone()) {
+                mechanisms.push((
+                    date_text,
+                    doc_id,
+                    if title.is_empty() {
+                        model::get_string(&meta, "id")
+                    } else {
+                        title
+                    },
+                    atom_domain,
+                    model::get_string(&meta, "cls"),
+                ));
+            }
+        }
     }
     methods.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    mechanisms.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
     let manual_marker = "<!-- manual -->";
     let mut lines = vec![
         "---".to_string(),
@@ -1053,6 +1183,23 @@ pub fn registry(root: &Path, domain: &str, write_path: Option<&str>) -> Result<S
             date_text.chars().take(10).collect::<String>(),
             transfer
         ));
+    }
+    if !mechanisms.is_empty() {
+        lines.push(String::new());
+        lines.push("## Candidate mechanisms (untested here)".to_string());
+        lines.push(String::new());
+        lines.push("| Mechanism | Origin | Class | Date | Ref |".to_string());
+        lines.push("|---|---|---|---|---|".to_string());
+        for (date_text, doc_id, title, origin, cls) in &mechanisms {
+            lines.push(format!(
+                "| {} | {} | {} | {} | [[{}]] |",
+                title,
+                origin,
+                cls,
+                date_text.chars().take(10).collect::<String>(),
+                doc_id
+            ));
+        }
     }
     let out = format!("{}\n\n{}\n", lines.join("\n"), manual_marker);
     if let Some(write_path) = write_path {

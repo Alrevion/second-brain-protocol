@@ -1,11 +1,10 @@
 # Vector Store Design
 
-Version 0.4.0 · Companion to `MANIFESTO.md` §8. Changes since 0.3 (runtime 0.4.0 added serve/ask/distill/install): allowlist narrowed to
-`memory/` (cards indexed separately, `staging/` never indexed); two FTS tokenizers (porter +
-trigram) so Russian is first-class without embeddings; computed shadowing covers both version
-bumps and explicit `supersedes`; `state.db` split implemented (counters survive index rebuilds);
-graph boost implemented exactly as specified (degree decay, max over edges, cap); the L0 gate
-checks the applicability contract (`--param`); `registry_hash` stored and re-expansion on change.
+Version 0.4.3 · Companion to `MANIFESTO.md` §8. Changes since 0.4.0: `put` structured write gate,
+index-boundary `model::validate` rejection/eviction, typed graph edges covering body
+`[[wiki-links]]`, `from`, frontmatter `links` (`kind = 'link'`), `supersedes`, and automatic
+bipartite `src` provenance edges (`kind = 'src'`); deduplicated reverse dependency `sb impact`
+(atoms and provenance paths/URLs); `open_index_readonly` so read-only commands never create `.sb/`.
 
 ## 1. Principles
 
@@ -70,9 +69,10 @@ CREATE TABLE chunks(id INTEGER PRIMARY KEY,
                     doc_path TEXT NOT NULL REFERENCES documents(path) ON DELETE CASCADE,
                     ordinal INTEGER, text TEXT NOT NULL, hash TEXT NOT NULL);
 
--- provenance graph — [[wiki-links]] + from / supersedes; typed directed edges, undirected at query
-CREATE TABLE links(src TEXT NOT NULL REFERENCES documents(path) ON DELETE CASCADE,
-                   dst TEXT NOT NULL REFERENCES documents(path) ON DELETE CASCADE,
+-- provenance graph — [[wiki-links]] + from + links (`link`) + supersedes + bipartite src (`src`)
+-- typed directed edges, undirected at query (`dst` holds raw/... or URL for `kind = 'src'`)
+CREATE TABLE links(src TEXT NOT NULL,
+                   dst TEXT NOT NULL,
                    kind TEXT NOT NULL DEFAULT 'wiki',
                    PRIMARY KEY(src, dst, kind));
 
@@ -126,7 +126,9 @@ scan: ALLOWLIST — memory/ only (+ --include, e.g. --include examples for demos
       EXPANDED form — filters (--type seed, --domain inbox, scope, cls=verified) work without
       re-deriving defaults at query time → chunk (whole note, or H2 sections, title prepended)
   → FTS5: full rebuild of porter + trigram tables
-  → links: [[wiki-links]] + from / supersedes resolved via the id map
+  → links: rebuilt cleanly on each index — [[wiki-links]] (`wiki`), `from` (`from`),
+      frontmatter `links` (`link`), `supersedes` (`supersedes`), and bipartite `src` (`src`
+      pointing to normalized `raw/...` paths or exact URLs)
   → shadowed: COMPUTED — same id with a higher filed version, plus ids named by another atom's
       `supersedes`; never edits a file
   → embeddings (--embed): POST /api/embed {model, input} (legacy /api/embeddings fallback);
@@ -203,6 +205,8 @@ section: card selection is a QUESTION-stage concern, not a memory hit.
 | Version history included | `… search "…" --history` |
 | Env-bound drift check | `… search "…" --env engine=2.4.1 --env budget=1000000` |
 | Full atom | `sb show exp-eduportal-uz-01` |
+| Graph neighborhood (incl. `link`, `src`) | `sb neighbors exp-eduportal-uz-01 --depth 2 --kind src` |
+| Blast radius / reverse deps (atom or `src`) | `sb impact exp-eduportal-uz-01 --depth 3` |
 | Register an L0 exit (gate-checked) | `sb hit exp-… --param country=UZ` |
 | L1 run-log line (Answer gate) | `sb run --depth L1 --question "…"` |
 | Materialized registry view | `sb registry experiment-engine --write memory/experiment-engine/tried-methods.md` |

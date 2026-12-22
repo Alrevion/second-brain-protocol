@@ -54,7 +54,8 @@ The registry sort falls back to mtime only when `date` is absent.
 | from | lineage: clones, promotions, v2+ | — | when lineage exists |
 | inherited | evidence inherited through from and NOT re-verified | — | with from (promotions and clones) |
 | changes | declared diff vs the previous version | — | required, non-empty, when version > 1 |
-| src | provenance into Tier R (raw files, logs, letters) | — | observed/commitment/micro; protocols cite in §Evidence |
+| src | provenance into Tier R (raw files, logs, letters, URLs) | — | observed/commitment/micro; protocols cite in §Evidence |
+| src_archive | archive snapshot URLs (e.g. Wayback Machine) preserving dead external src links | — | when an external src URL is unreachable and archived |
 | links | explicit cross-links | body [[wiki-links]] | non-body links only |
 | aliases | identity hints for resolution | — | contact/company types |
 | tags | free tags | — | optional |
@@ -228,4 +229,27 @@ not a merge. New *epistemic classes*, unlike new types, are a core (constitution
 
 Domain cards (`plugins/**/card.md`) are configuration, not atoms: they are indexed in a separate
 `cards` table for card selection and never appear as memory hits. Cards carry `domains: [..]` —
-the explicit mapping from a memory domain to its evidence contract.
+the explicit mapping from a memory domain to its evidence contract, and may declare
+`env_required: [...]` to require specific `env` keys on `env-bound` atoms in that domain.
+
+## 9. Canonical language, staging layout, and token efficiency
+
+- **Canonical language for `memory/` atoms:** write distilled atoms (`micro`, `protocol`,
+  `decision`, `method`, `transfer`, events, CRM cards) in **compact, telegraphic English**.
+  This avoids morphological token bloat vs languages like Russian and matches the `FTS5 porter`
+  stemmer. (Chinese is shorter in characters, not reliably cheaper in Western LLM tokenizers, and
+  1–2 character CJK terms miss the `>= 3` char `trigram` channel.) Keep `raw/`, verbatim quotes,
+  correspondence, and proper nouns in their original language (add original-script `aliases:` on
+  `contact`/`company` records for recall).
+- **Summary-first reading:** query one-line projections (`search`, `neighbors`, `impact`,
+  `registry`) before calling `show`.
+- **Canonical `staging/` layout:** `put`, `promote`, and `distill` write flat `staging/<file>.md`.
+  Readers (`audit`, `check`, `accept`) walk `staging/` recursively so nested manually-placed drafts
+  are never hidden.
+- **Archive provenance:** optional `src_archive` stores Wayback Machine snapshot URLs when
+  `--verify-urls` finds a snapshot for a dead external `src` URL.
+- **Cross-domain mechanism transfer:** store one compact atom per reusable mechanism (`tags:
+  [mechanism]`, `src:` + optional `src_archive:`, `links:` to target domains/atoms) instead of
+  copying the paper into every project. `sb registry <domain>` automatically lists linked
+  mechanisms under `## Candidate mechanisms (untested here)`, and optional `watch_for: [...]` terms
+  in a domain card trigger a 1-line `TRANSFER HINT:` in `sb put`.

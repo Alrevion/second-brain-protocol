@@ -2,7 +2,7 @@
 
 use crate::frontmatter::as_list;
 use crate::model;
-use crate::store::{open_index, open_state};
+use crate::store::{open_index_readonly, open_state};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -17,7 +17,13 @@ pub fn cmd_audit(root: &Path, stale_days: i64, verify_urls: bool) -> String {
     let mut domains: std::collections::BTreeSet<String> = Default::default();
     let mut ext_urls: Vec<String> = Vec::new();
     if index_path.exists() {
-        let conn = open_index(root);
+        let conn = match open_index_readonly(root) {
+            Ok(c) => c,
+            Err(e) => {
+                out.push_str(&format!("note: {}\n", e));
+                return out;
+            }
+        };
         shadowed = conn
             .query_row("SELECT COUNT(*) FROM documents WHERE shadowed=1", [], |r| {
                 r.get(0)
@@ -98,14 +104,8 @@ pub fn cmd_audit(root: &Path, stale_days: i64, verify_urls: bool) -> String {
     ));
 
     out.push_str("\n-- push contour --\n");
-    let mut staging: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("staging"))
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && p.extension().map(|e| e == "md").unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut staging: Vec<std::path::PathBuf> = Vec::new();
+    collect_staging_md(&root.join("staging"), &mut staging);
     staging.sort();
     out.push_str(&format!("  staging backlog: {} file(s)\n", staging.len()));
     for path in staging.iter().take(5) {
@@ -220,4 +220,22 @@ pub fn cmd_audit(root: &Path, stale_days: i64, verify_urls: bool) -> String {
         }
     }
     out
+}
+
+fn collect_staging_md(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_staging_md(&path, out);
+        } else if path.extension().map(|e| e == "md").unwrap_or(false) {
+            out.push(path);
+        }
+    }
 }

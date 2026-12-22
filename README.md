@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.4.2" src="https://img.shields.io/badge/version-0.4.2-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Version 0.4.3" src="https://img.shields.io/badge/version-0.4.3-F59E0B?style=flat-square&labelColor=18181B">
   <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
   <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-A1A1AA?style=flat-square&labelColor=18181B"></a>
@@ -120,7 +120,9 @@ sb index . --embed    # stores float32 vectors in .sb/index.db (`vec_cache` + `c
 - `scope: private|work|client:<id>` filters inclusively.
 - Optional vault config lives in `sb.yaml` (versioned) and `.sb/config.yaml` (machine-local
   override): `scope`, `stale_days`, `hook_timeout_secs`, `search_limit`, `default_depth*`,
-  `embed_url`, `embed_model`, `allow_cloud_embed`.
+  `embed_url`, `embed_model`, `allow_cloud_embed`, `mcp_allow_confirm`.
+- Default schemas are embedded inside the `sb` binary, so `sb init` works anywhere after
+  `cargo install`. All CLI commands accept `--root <vault>` and reject unknown flags.
 
 ## Vault layout
 
@@ -130,7 +132,7 @@ vault/
   memory/          # Tier A — the ONLY directory indexed by default
     <domain>/      # protocols, micro-notes, decisions, contacts, events, seeds …
   raw/             # Tier R — raw evidence: transcripts, logs, letters (never indexed)
-  staging/         # review queue for unattended writes (never indexed)
+  staging/         # flat review queue staging/<file>.md (never indexed; audit/check scan recursively)
   plugins/         # domain cards (plugins/**/card.md + plugin.json) and other plugins
   templates/       # blank templates
   schemas/         # schemas + pack fragments (schemas/entities/<pack>/*.json)
@@ -148,7 +150,7 @@ vault/
 | Seeds/syntheses never close L0; promotion is computed from `protocol.from` (seed file untouched) | model, `hit` |
 | Volatile expires by `recheck` (or `due` for commitments); env-bound needs `env`; invariant needs `basis` (or `src` for observed); cards may set `allow_invariant: false` | `check` |
 | Shadowing (same id, higher version) and `supersedes:` revision are computed at index time — files are never edited | indexer |
-| `staging/` is never indexed; `put` emits sparse envelopes (omits defaults and `title == H1`), requires a domain card (except `inbox`), validates local `src`, checks broken refs and monotonic `local`/`scope` propagation over `from`, and routes non-private `seed`/`observed`/CRM atoms straight to `memory/` while staging `verified` and personal records; `accept` requires `status: done`, decisive verdict, evidence, and `confirm_verified` for `verified`, plus `confirm_personal` for personal records; `--verify-urls` checks external URLs with Wayback Machine fallback; `indexer` rejects/evicts any invalid file bypassing `sb` | `put`, `check`, `accept`, `audit`, indexer |
+| `staging/` is never indexed; `put` emits sparse envelopes (omits defaults and `title == H1`), requires a domain card (except `inbox`), blocks cross-tree stem/ID collisions, validates local `src`, checks broken refs and monotonic `local`/`scope` propagation over `from`, and routes non-private `seed`/`observed`/CRM atoms straight to `memory/` while staging `verified` and personal records; `accept` requires `status: done`, decisive verdict, evidence, and `confirm_verified` for `verified`, plus `confirm_personal` for personal records (optionally CLI-only via `mcp_allow_confirm: false`); `--verify-urls` checks external URLs with Wayback Machine fallback (`src_archive` stores snapshots); `indexer` rejects/evicts any invalid file bypassing `sb` and indexes `wiki`, `from`, `link`, `supersedes`, and bipartite `src` edges | `put`, `check`, `accept`, `audit`, indexer |
 | Registry/dashboard projections (`atom: false`) are never indexed | indexer |
 | Malformed frontmatter or config is a hard error, never a silent drop | strict parser, `check` |
 

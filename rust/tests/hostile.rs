@@ -294,6 +294,7 @@ fn t09_clone_cannot_launder_inherited_evidence() {
 fn t10_registry_rows_are_never_indexed() {
     let vault = Vault::new();
     let target = vault.path.join("memory/school-platforms/tried-methods.md");
+    ok(run_sb(&["index", vault.s()]));
     ok(run_sb(&[
         "registry",
         "school-platforms",

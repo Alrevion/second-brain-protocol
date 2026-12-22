@@ -27,6 +27,7 @@ pub struct Config {
     pub embed_url: Option<String>,
     pub embed_model: Option<String>,
     pub allow_cloud_embed: bool,
+    pub mcp_allow_confirm: bool,
     pub loaded_files: Vec<String>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -44,6 +45,7 @@ impl Default for Config {
             embed_url: None,
             embed_model: None,
             allow_cloud_embed: true,
+            mcp_allow_confirm: true,
             loaded_files: Vec::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
@@ -166,6 +168,12 @@ fn apply_layer(cfg: &mut Config, rel: &str, value: &Value) {
                 None => cfg
                     .errors
                     .push(format!("{}: allow_cloud_embed must be a boolean", rel)),
+            },
+            "mcp_allow_confirm" => match val.as_bool() {
+                Some(b) => cfg.mcp_allow_confirm = b,
+                None => cfg
+                    .errors
+                    .push(format!("{}: mcp_allow_confirm must be a boolean", rel)),
             },
             other => {
                 cfg.warnings

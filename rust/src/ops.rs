@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::path::Path;
 
-const PUT_ALLOWED_KEYS: [&str; 34] = [
+const PUT_ALLOWED_KEYS: [&str; 35] = [
     "id",
     "version",
     "body",
@@ -30,6 +30,7 @@ const PUT_ALLOWED_KEYS: [&str; 34] = [
     "inherited",
     "changes",
     "src",
+    "src_archive",
     "links",
     "aliases",
     "tags",
@@ -44,7 +45,7 @@ const PUT_ALLOWED_KEYS: [&str; 34] = [
     "name",
 ];
 
-const PUT_FRONTMATTER_ORDER: [&str; 29] = [
+const PUT_FRONTMATTER_ORDER: [&str; 30] = [
     "type",
     "domain",
     "date",
@@ -63,6 +64,7 @@ const PUT_FRONTMATTER_ORDER: [&str; 29] = [
     "inherited",
     "changes",
     "src",
+    "src_archive",
     "links",
     "aliases",
     "tags",
@@ -170,21 +172,120 @@ fn render_yaml_value(v: &Value) -> Result<String, String> {
     }
 }
 
-fn check_id_collision(root: &Path, new_id: &str, new_ver: i64) -> Result<(), String> {
-    let (_, existing_atoms, _) = crate::store::load_atoms(root, &[]);
-    for existing in &existing_atoms {
-        if model::get_string(existing, "id") == new_id
-            && existing.get("version").and_then(Value::as_i64).unwrap_or(1) == new_ver
-        {
-            return Err(format!(
-                "refused: concurrent version conflict — {} v{} already exists at {}",
-                new_id,
-                new_ver,
-                model::get_string(existing, "_rel")
-            ));
+fn check_cross_tree_collision(
+    root: &Path,
+    new_stem: &str,
+    new_id: &str,
+    new_ver: i64,
+    exclude_rel: Option<&str>,
+) -> Result<(), String> {
+    let reg = model::load(root);
+    for dir_name in ["memory", "staging"] {
+        let base = root.join(dir_name);
+        if !base.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        model::walk_all(&base, &mut |p| {
+            if p.extension().map(|e| e == "md").unwrap_or(false) {
+                files.push(p.to_path_buf());
+            }
+        });
+        for path in files {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if Some(rel.as_str()) == exclude_rel {
+                continue;
+            }
+            if rel.split('/').any(|part| part.starts_with('.')) {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !new_stem.is_empty() && stem == new_stem {
+                return Err(format!(
+                    "refused: duplicate filename stem '{}' already exists at {}",
+                    new_stem, rel
+                ));
+            }
+            let Ok(text) = read_text(&path) else {
+                continue;
+            };
+            let Ok((meta, body)) = parse(&text) else {
+                continue;
+            };
+            let existing = model::expand(&rel, &meta, &reg, &body);
+            if !new_id.is_empty()
+                && model::get_string(&existing, "id") == new_id
+                && existing.get("version").and_then(Value::as_i64).unwrap_or(1) == new_ver
+            {
+                return Err(format!(
+                    "refused: concurrent version conflict — {} v{} already exists at {}",
+                    new_id, new_ver, rel
+                ));
+            }
         }
     }
     Ok(())
+}
+
+fn isolated_graph_hint(root: &Path, atom: &Value, exclude_rel: &str) -> String {
+    let src_list = crate::frontmatter::as_list(atom.get("src"));
+    let siblings = crate::verify::find_src_siblings(root, &src_list, exclude_rel);
+    if siblings.is_empty() {
+        return "\nHINT: isolated in graph — consider linking related atoms via from/links/[[wiki-links]]"
+            .into();
+    }
+    let shown: Vec<&str> = siblings.iter().take(5).map(String::as_str).collect();
+    let extra = if siblings.len() > 5 {
+        format!(" (+{} more)", siblings.len() - 5)
+    } else {
+        String::new()
+    };
+    format!(
+        "\nHINT: isolated in graph — shares src with: {}{} (link via from/links/[[wiki-links]])",
+        shown.join(", "),
+        extra
+    )
+}
+
+fn transfer_hints(atom: &Value, body: &str, reg: &model::Registry) -> Vec<String> {
+    let self_domain = model::get_string(atom, "domain");
+    let tags = crate::frontmatter::as_list(atom.get("tags")).join(" ");
+    let title = model::get_string(atom, "title");
+    let haystack = format!("{} {} {}", title, tags, body).to_lowercase();
+    let mut seen_cards = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    let mut domains: Vec<&String> = reg.card_by_domain.keys().collect();
+    domains.sort();
+    for dom in domains {
+        if dom == &self_domain {
+            continue;
+        }
+        let card = &reg.card_by_domain[dom];
+        let card_name = model::get_string(card, "name");
+        if !seen_cards.insert(card_name.clone()) {
+            continue;
+        }
+        let matched: Vec<String> = crate::frontmatter::as_list(card.get("watch_for"))
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty() && haystack.contains(&t.to_lowercase()))
+            .collect();
+        if !matched.is_empty() {
+            out.push(format!(
+                "may also apply to domain '{}' (matched watch_for: {})",
+                dom,
+                matched.join(", ")
+            ));
+        }
+    }
+    out
 }
 
 fn type_prefix(ty: &str) -> &str {
@@ -526,9 +627,14 @@ pub fn cmd_put(
             target_rel
         ));
     }
-    if !(needs_confirm || stage_only) {
-        check_id_collision(root, &model::get_string(&atom, "id"), version)?;
-    }
+    let new_stem = file_name.trim_end_matches(".md");
+    check_cross_tree_collision(
+        root,
+        new_stem,
+        &model::get_string(&atom, "id"),
+        version,
+        None,
+    )?;
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -561,9 +667,10 @@ pub fn cmd_put(
         out.push_str(&format!("\nURL: {}", line));
     }
     if !crate::verify::has_any_graph_link(&atom, &parsed_body) {
-        out.push_str(
-            "\nHINT: isolated in graph — consider linking related atoms via from/links/[[wiki-links]]",
-        );
+        out.push_str(&isolated_graph_hint(root, &atom, &target_rel));
+    }
+    for hint in transfer_hints(&atom, &parsed_body, &reg) {
+        out.push_str(&format!("\nTRANSFER HINT: {}", hint));
     }
     for w in warnings {
         out.push_str(&format!("\nWARN: {}", w));
@@ -868,7 +975,13 @@ pub fn cmd_accept(
 
     let new_id = model::get_string(&atom, "id");
     let new_ver = atom.get("version").and_then(Value::as_i64).unwrap_or(1);
-    check_id_collision(root, &new_id, new_ver)?;
+    let src_rel = src
+        .strip_prefix(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()))
+        .unwrap_or(&src)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let new_stem = file_name.trim_end_matches(".md");
+    check_cross_tree_collision(root, new_stem, &new_id, new_ver, Some(&src_rel))?;
 
     let dst = root.join(&dst_rel);
     if dst.exists() {
@@ -881,11 +994,6 @@ pub fn cmd_accept(
         std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
         std::fs::remove_file(&src).map_err(|e| e.to_string())?;
     }
-    let src_rel = src
-        .strip_prefix(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()))
-        .unwrap_or(&src)
-        .to_string_lossy()
-        .replace('\\', "/");
     let index_summary = crate::store::index_vault(root, false, &[]);
     let mut out = format!(
         "accepted: {} -> {} (cls={}, version=v{})\n{}",
@@ -899,9 +1007,7 @@ pub fn cmd_accept(
         out.push_str(&format!("\nURL: {}", line));
     }
     if !crate::verify::has_any_graph_link(&atom, &body) {
-        out.push_str(
-            "\nHINT: isolated in graph — consider linking related atoms via from/links/[[wiki-links]]",
-        );
+        out.push_str(&isolated_graph_hint(root, &atom, &dst_rel));
     }
     for w in warnings {
         out.push_str(&format!("\nWARN: {}", w));
@@ -938,16 +1044,20 @@ pub fn cmd_init(root: &Path) -> String {
         std::fs::create_dir_all(root.join(name)).ok();
     }
     let home = shipped_home();
-    for schema in [
-        "type-registry.json",
-        "envelope.schema.json",
-        "plugin.schema.json",
+    for (schema, embedded) in [
+        ("type-registry.json", model::EMBEDDED_TYPE_REGISTRY),
+        ("envelope.schema.json", model::EMBEDDED_ENVELOPE_SCHEMA),
+        ("plugin.schema.json", model::EMBEDDED_PLUGIN_SCHEMA),
     ] {
         let source = home.join("schemas").join(schema);
         let target = root.join("schemas").join(schema);
-        if source.exists() && !target.exists() {
-            if let Ok(text) = read_text(&source) {
-                std::fs::write(&target, text).ok();
+        if !target.exists() {
+            if source.exists() {
+                if let Ok(text) = read_text(&source) {
+                    std::fs::write(&target, text).ok();
+                }
+            } else {
+                std::fs::write(&target, embedded).ok();
             }
         }
     }
@@ -996,8 +1106,7 @@ pub fn cmd_doctor(root: &Path) -> (String, i32) {
         } else if home.join("schemas").join(schema).exists() {
             out.push_str(&format!("ok   schema {} (shipped)\n", schema));
         } else {
-            problems.push(format!("missing schema {}", schema));
-            out.push_str(&format!("FAIL schema {}: missing\n", schema));
+            out.push_str(&format!("ok   schema {} (embedded)\n", schema));
         }
     }
 
@@ -1044,7 +1153,14 @@ pub fn cmd_doctor(root: &Path) -> (String, i32) {
 
     let index_path = root.join(".sb").join("index.db");
     if index_path.exists() {
-        let conn = crate::store::open_index(root);
+        let conn = match crate::store::open_index_readonly(root) {
+            Ok(c) => c,
+            Err(e) => {
+                problems.push(e.clone());
+                out.push_str(&format!("FAIL index: {}\n", e));
+                return (out, 1);
+            }
+        };
         let meta: std::collections::HashMap<String, String> = conn
             .prepare("SELECT key, value FROM index_meta")
             .unwrap()

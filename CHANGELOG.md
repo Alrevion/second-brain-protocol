@@ -4,6 +4,54 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-22
+
+Graph indexing completeness, recursive staging audit, CLI safety, cross-tree collision checks,
+embedded schemas, and optional human-only MCP confirmation mode.
+
+### Fixed
+- **Frontmatter `links:` indexed in SQLite graph (`rust/src/store.rs`):** `index_vault` now emits
+  `kind = 'link'` edges for frontmatter `links:` (previously only body `[[wiki-links]]`, `from`,
+  and `supersedes` were indexed). Rebuilds `links` cleanly on re-index so removed edges vanish.
+- **Recursive `staging/` scan in `sb audit` (`rust/src/audit.rs`):** walks subdirectories under
+  `staging/` (matching `find_staged` and `sb check`) instead of counting only top-level files.
+- **No stray `.sb/` creation in read-only commands (`rust/src/store.rs`, `search.rs`, `audit.rs`,
+  `check.rs`, `ops.rs`):** added `open_index_readonly` so `search`, `show`, `neighbors`, `impact`,
+  `registry`, `audit`, `check`, and `hit` fail cleanly instead of creating `.sb/` in arbitrary
+  directories.
+- **Strict CLI flag validation (`rust/src/main.rs`):** per-command allowlists reject unknown flags
+  instead of silently consuming positional arguments; missing flag values fail loudly.
+
+### Added
+- **Automatic bipartite `src` edges (`kind = 'src'`):** `store.rs` connects each atom to its
+  normalized `src` provenance entries (`raw/...` paths and exact URLs). `neighbors --kind src`
+  walks atom -> provenance -> sibling atoms (respecting `local`/`scope`), and `impact` accepts a
+  `raw/...` or URL provenance reference to show affected atoms and verified protocols.
+- **Deduplicated `impact` counts:** merges multiple edge kinds between the same pair (e.g.
+  `[from, wiki]`) and counts unique dependent atoms.
+- **Smart `shares src` isolation hint in `put` / `accept`:** names existing atoms in `memory/` or
+  `staging/` that share provenance when a new atom has no graph links.
+- **Cross-tree stem/ID collision gate (`ops.rs`, `check.rs`):** `put`/`accept` refuse duplicate
+  filename stems or `(id, version)` across `memory/**` and `staging/**`; `check` warns on existing
+  collisions.
+- **Uniform `--root <vault>` override** across CLI commands.
+- **Optional `src_archive` envelope field** (`schemas/envelope.schema.json`, `put`, `docs/ENVELOPE.md`)
+  for preserving Wayback Machine archive snapshot URLs.
+- **Embedded default schemas (`include_str!`):** `sb init`, `sb doctor`, and `model::load` fall back
+  to built-in schemas when running from `cargo install` outside a repo checkout.
+- **Human-only confirmation config (`mcp_allow_confirm: false`):** lets `sb.yaml` / `.sb/config.yaml`
+  keep `confirm_verified` / `confirm_personal` strictly CLI-only.
+- **Cross-domain mechanism transfer radar (zero overhead when unused):**
+  - `sb registry <domain>` appends `## Candidate mechanisms (untested here)` listing non-shadowed
+    `tags: [mechanism]` atoms in or linked to `<domain>`.
+  - Optional `watch_for: [...]` list on domain cards (`card.md`): `sb put` prints a 1-line
+    `TRANSFER HINT:` when a new atom matches another domain's `watch_for` terms.
+
+### Changed
+- Standardized flat `staging/<file>.md` as canonical layout in docs (readers remain recursive);
+  synced `docs/MANIFESTO.md`, `docs/ENVELOPE.md`, and `docs/VECTOR-STORE.md` with `v0.4.1`–`v0.4.3`
+  including the canonical compact-English / token-efficiency convention.
+
 ## [0.4.2] - 2026-12-22
 
 Domain-level `env_required` contracts, sparse canonical writes, provenance verification with Wayback
