@@ -1,0 +1,203 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "sb/schemas/type-registry.json",
+  "title": "SB type registry v0.4.0",
+  "description": "Single source of defaults: every type declares its epistemic class, mutability, default status/stability, required fields, status enum, and whether it is an atom at all. The reader expands sparse frontmatter with these defaults BEFORE envelope validation. Packs extend this registry through schemas/entities/<pack>/*.json fragments; a fragment may never redefine an existing type. Core types below are frozen.",
+  "types": {
+    "seed": {
+      "class": "seed",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "incubating",
+        "domain": "inbox"
+      },
+      "required": [],
+      "status_enum": [
+        "incubating",
+        "discarded"
+      ],
+      "atom": true,
+      "note": "omitting type entirely also means seed. Promotion is COMPUTED from protocol.from — the seed file is never edited; a promoted seed is a seed with a non-empty computed spawned list."
+    },
+    "protocol": {
+      "class": "verified",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "done"
+      },
+      "required": [
+        "depth",
+        "verdict",
+        "stability"
+      ],
+      "status_enum": [
+        "open",
+        "done",
+        "superseded"
+      ],
+      "atom": true,
+      "note": "the only class that closes L0, and only when fresh + applicable. status: superseded is an explicit revision by a newer protocol; version shadowing (same id, higher version) is computed at index time and never edits a file."
+    },
+    "micro": {
+      "class": "observed",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "done",
+        "stability": "volatile"
+      },
+      "required": [
+        "depth"
+      ],
+      "status_enum": [
+        "open",
+        "done"
+      ],
+      "atom": true,
+      "note": "L1 quick check. Observed by class: it records that a quick check happened, never closes L0."
+    },
+    "event": {
+      "class": "observed",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "filed",
+        "stability": "invariant"
+      },
+      "required": [
+        "src"
+      ],
+      "status_enum": [
+        "filed",
+        "archived"
+      ],
+      "atom": true,
+      "note": "intake/extraction products; never verified, never closes L0. The record is invariant (grounded in src); what ages is any inference drawn from it. Shard high-volume streams as H2 sections in one monthly file — the chunker indexes each H2 as its own atom."
+    },
+    "commitment": {
+      "class": "commitment",
+      "mutability": "current",
+      "defaults": {
+        "status": "open",
+        "stability": "volatile"
+      },
+      "required": [
+        "due",
+        "src"
+      ],
+      "status_enum": [
+        "open",
+        "done",
+        "missed",
+        "cancelled"
+      ],
+      "atom": true,
+      "note": "done or missed, not re-checked"
+    },
+    "decision": {
+      "class": "decision",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "accepted",
+        "stability": "invariant"
+      },
+      "required": [],
+      "status_enum": [
+        "accepted",
+        "superseded"
+      ],
+      "atom": true,
+      "note": "value layer; revisited by an explicit newer decision (supersedes), never by VERIFY. Invariant needs basis."
+    },
+    "value": {
+      "class": "value",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "accepted",
+        "stability": "invariant"
+      },
+      "required": [],
+      "status_enum": [
+        "accepted",
+        "superseded"
+      ],
+      "atom": true,
+      "note": "principle, taste, stance — participates as an agent constraint, never as a fact. Invariant needs basis."
+    },
+    "synthesis": {
+      "class": "seed",
+      "mutability": "immutable",
+      "defaults": {
+        "status": "draft"
+      },
+      "required": [],
+      "status_enum": [
+        "draft",
+        "discarded"
+      ],
+      "atom": true,
+      "note": "push-contour draft combining seeds and protocols. Class seed: never closes L0, no verdict demanded. Promotion goes through protocol.from."
+    },
+    "contact": {
+      "class": "observed",
+      "mutability": "current",
+      "defaults": {
+        "status": "active",
+        "stability": "volatile"
+      },
+      "required": [
+        "name"
+      ],
+      "status_enum": [
+        "active",
+        "archived"
+      ],
+      "atom": true
+    },
+    "company": {
+      "class": "observed",
+      "mutability": "current",
+      "defaults": {
+        "status": "active",
+        "stability": "volatile"
+      },
+      "required": [
+        "name"
+      ],
+      "status_enum": [
+        "active",
+        "archived"
+      ],
+      "atom": true
+    },
+    "deal": {
+      "class": "observed",
+      "mutability": "current",
+      "defaults": {
+        "status": "open",
+        "stability": "volatile"
+      },
+      "required": [],
+      "status_enum": [
+        "open",
+        "won",
+        "lost",
+        "paused"
+      ],
+      "atom": true,
+      "note": "current-state card; stage history lives in event atoms"
+    },
+    "registry": {
+      "class": "observed",
+      "mutability": "current",
+      "defaults": {
+        "status": "done",
+        "stability": "invariant"
+      },
+      "required": [],
+      "status_enum": [
+        "done"
+      ],
+      "atom": false,
+      "note": "generated projection (method registry, dashboards). Never indexed and never retrieved as memory — the rows duplicate protocols."
+    }
+  }
+}

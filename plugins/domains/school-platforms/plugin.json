@@ -1,0 +1,11 @@
+{
+  "name": "school-platforms",
+  "type": "domain-card",
+  "version": "0.4.0",
+  "core": ">=0.4 <0.5",
+  "hooks": ["question"],
+  "failure_policy": "fail-closed",
+  "description": "Evidence rules for probing school platforms (EduPortal and similar) from a parent/student account",
+  "provenance": "docs/DESIGN-JOURNAL.md",
+  "author": "SB core examples"
+}

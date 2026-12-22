@@ -1,0 +1,8 @@
+[
+  {"query": "eduportal push notifications", "expect": "memory/school-platforms/exp-eduportal-uz-01.md"},
+  {"query": "Петров Телеграм", "expect": "memory/crm/contact-ivan-petrov.md"},
+  {"query": "sanctions watchlist Acme", "expect": "memory/compliance/note-acme-sanctions-01.md"},
+  {"query": "compliance tooling wedge pilot", "expect": "memory/inbox/seed-wedge.md"},
+  {"query": "send pilot contract", "expect": "memory/crm/commit-send-contract.md"},
+  {"query": "declined the bespoke pilot", "expect": "memory/crm/decision-decline-pilot.md"}
+]

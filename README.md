@@ -1,0 +1,185 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
+    <img alt="SB — Second Brain" src="docs/assets/logo-dark.svg" width="96" height="96">
+  </picture>
+</p>
+
+<h1 align="center">SB — Second Brain Protocol</h1>
+
+<p align="center">
+  <strong>Reusable, auditable experimental memory for AI agents.</strong><br>
+  One pure-Rust binary · MCP server · Markdown + Git · FTS5 + vector RRF · strict epistemic gates.
+</p>
+
+<p align="center">
+  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
+  <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-A1A1AA?style=flat-square&labelColor=18181B"></a>
+</p>
+
+---
+
+One loop, any domain. Ask "how does EduPortal actually work in Uzbekistan?" and the agent runs a
+real experiment and files a protocol. Next month, the same protocol is cloned for Kazakhstan —
+method inherited, evidence marked unverified until re-checked, parameters swapped. Ask "why did we
+decline the Acme pilot?" and memory answers as an explicitly labeled own record. The system
+remembers **which methods worked, which failed, and why** — so an engine (or a person) never
+re-pays for knowledge it already bought.
+
+> **The idea in one line:** The unit of memory is not a note and not a transcript — it is the
+> **protocol of a conducted experiment**: question → method → evidence → verdict → what it changes.
+
+## How the loop works
+
+```mermaid
+flowchart LR
+    H["HOT.md (Tier 0)"] --> Q["ask / search"]
+    Q -->|"fresh verified + params match"| L0["L0 hit (state.db counter)"]
+    Q -->|"miss / expired / drift"| ESC["ESCALATE (run-log)"]
+    ESC --> W["capture / promote / distill"]
+    W --> ST["staging/ (quarantine)"]
+    ST -->|"accept (verified needs review)"| M["memory/<domain>/ (Tier A)"]
+    M --> IDX["index (FTS5 + links + vectors)"]
+    IDX --> Q
+```
+
+## Quick start
+
+```bash
+cargo install --path rust        # builds and installs the `sb` binary
+sb init my-vault
+cd my-vault
+sb capture "maybe compliance tooling is a better wedge than a pilot"
+sb index .
+sb search "compliance wedge" --limit 5
+sb promote <seed-id> "would anyone pay for compliance tooling?"
+sb audit .            # validity queue, staging backlog, over-run suspects
+sb check .            # write-back gate over the vault
+```
+
+### Connect to any AI agent (MCP)
+
+Generate a ready-to-paste MCP snippet pointing at your vault:
+
+```bash
+sb mcp-config my-vault
+```
+
+```json
+{
+  "mcpServers": {
+    "sb": {
+      "command": "/path/to/sb",
+      "args": ["serve", "/path/to/my-vault"]
+    }
+  }
+}
+```
+
+Paste it into Claude Code, Claude Desktop, Cursor, Codex, or any stdio MCP client.
+Agents get **15 gated tools**:
+
+- **Read & gates:** `ask`, `search`, `show`, `neighbors`, `hit`, `registry`, `audit`, `check`, `doctor`
+- **Write & loop:** `capture`, `promote`, `accept`, `run`, `distill`, `index`
+
+`install` and `hook` are deliberately **CLI-only** so an agent cannot install packs or execute
+binaries over MCP.
+
+### Working in this repo
+
+Demo examples live in `examples/` (not indexed unless explicitly included):
+
+```bash
+sb index . --include examples
+sb search "eduportal push notifications" --limit 3
+sb search "Петров Телеграм" --limit 3         # trigram channel (Cyrillic)
+sb search "eduportal" --l0 --param country=UZ --param platform=eduportal.example
+sb hit exp-eduportal-uz-01 --param country=UZ --param platform=eduportal.example
+sb neighbors exp-eduportal-uz-01 --depth 2
+sb search "sanctions" --cards                 # domain-card selection
+sb gen-docs . --check                         # docs ↔ schema drift gate
+cargo test --manifest-path rust/Cargo.toml    # gate suite + golden set
+```
+
+### Optional semantic layer & config
+
+FTS5 (`porter` + `trigram`) works out of the box with zero configuration. Add vector embeddings
+with pure-Rust cosine similarity fused into RRF (no external `sqlite-vec` extension needed):
+
+```bash
+export SB_EMBED_URL=http://localhost:11434        # Ollama (local); or OPENAI_API_KEY for cloud
+sb index . --embed    # stores float32 vectors in .sb/index.db (`vec_cache` + `chunk_vectors`)
+                      # without a provider configured, stays FTS-only (porter + trigram)
+```
+
+- Atoms with `local: true` never go to a cloud embedding provider and are hidden from
+  `search` / `show` / `neighbors` unless the session passes `--local`.
+- `scope: private|work|client:<id>` filters inclusively.
+- Optional vault config lives in `sb.yaml` (versioned) and `.sb/config.yaml` (machine-local
+  override): `scope`, `stale_days`, `hook_timeout_secs`, `search_limit`, `default_depth*`,
+  `embed_url`, `embed_model`, `allow_cloud_embed`.
+
+## Vault layout
+
+```
+vault/
+  HOT.md           # optional Tier 0 hot profile (read directly, never indexed)
+  memory/          # Tier A — the ONLY directory indexed by default
+    <domain>/      # protocols, micro-notes, decisions, contacts, events, seeds …
+  raw/             # Tier R — raw evidence: transcripts, logs, letters (never indexed)
+  staging/         # review queue for unattended writes (never indexed)
+  plugins/         # domain cards (plugins/**/card.md + plugin.json) and other plugins
+  templates/       # blank templates
+  schemas/         # schemas + pack fragments (schemas/entities/<pack>/*.json)
+  sb.yaml          # optional versioned vault config
+  .sb/             # gitignored: index.db (rebuildable) + state.db (counters, run-log) + config.yaml
+```
+
+## The epistemic contract in one table
+
+| Rule | Enforced by |
+|---|---|
+| Only `protocol` can carry `cls: verified`; `verified` or decisive verdict requires `conf` | `check`, `accept`, schema |
+| L0 exit = verified + decisive verdict + not shadowed + fresh + every `parameters` key supplied and equal | `search --l0`, `hit` |
+| Own records (`decision`, `value`, `commitment`, `observed`) answer only with `--own`, labeled | `hit` |
+| Seeds/syntheses never close L0; promotion is computed from `protocol.from` (seed file untouched) | model, `hit` |
+| Volatile expires by `recheck` (or `due` for commitments); env-bound needs `env`; invariant needs `basis` (or `src` for observed); cards may set `allow_invariant: false` | `check` |
+| Shadowing (same id, higher version) and `supersedes:` revision are computed at index time — files are never edited | indexer |
+| `staging/` is never indexed; `cls: verified` never auto-accepts; intake/distiller `emits` never includes `verified`; executing plugins declare `permissions` + `license`; intake declares `extraction`, `cloud` refused by default | `check`, `accept`, indexer |
+| Registry/dashboard projections (`atom: false`) are never indexed | indexer |
+| Malformed frontmatter or config is a hard error, never a silent drop | strict parser, `check` |
+
+## Repository map
+
+| Path | What it is |
+|---|---|
+| `docs/MANIFESTO.md` | The methodology core (constitution): loop, depth ladder, regulator, memory model, push contour, enforcement. Start here. |
+| `docs/ENVELOPE.md` | Sparse atom envelope, applicability contract, supersession, type/field tables **generated** from `schemas/` by `sb gen-docs`. |
+| `docs/VECTOR-STORE.md` | Semantic layer: allowlist, dual FTS (porter + trigram), RRF + bounded graph boost, index/state split, L0 gate, golden set. |
+| `docs/PLUGIN-SPEC.md` | Extending the methodology without forking: plugin types, manifests (`permissions`, `emits`, `extraction`), packs, threat model. |
+| `docs/DESIGN-JOURNAL.md` | Experiment journal: CRM walkthrough, founder-os pack, hostile-pack attack log, verdict. |
+| `docs/PRIOR-ART.md` | Concepts we build on (ReasoningBank, Graphiti, Adaptive-RAG, CBR, …). |
+| `docs/assets/` | Logo SVGs (`logo-dark.svg`, `logo-light.svg`) and GitHub social preview (`social-preview.png`). |
+| `docs/diagrams/` | Visual business logic (draw.io; EN + RU). |
+| `schemas/` | Machine contracts: `envelope.schema.json`, `type-registry.json`, `plugin.schema.json`. |
+| `templates/` | Sparse fill-in templates: protocol, micro-note, domain card, method registry. |
+| `plugins/` | Example plugins: domain cards (`experiment-engine`, `sanctions-fact-check`, `school-platforms`). Cards are configuration, indexed separately, never memory hits. |
+| `examples/` | Illustrative v0.4.0 atoms: protocol, clone, micro/synthesis, decision, commitment, event, contact. Not indexed unless `--include examples`. |
+| `rust/` | Pure-Rust reference runtime: one `sb` binary (`init · capture · promote · accept · index · search · show · neighbors · hit · run · registry · audit · check · doctor · serve · mcp-config · distill · install · hook · gen-docs`) + library crate (`rusqlite`, `serde`, `regex`, `sha2`, `ureq`). |
+| `rust/tests/` | Gate suite (92 tests: CLI flows, search gates, hostile pack, golden retrieval), fixture vault, and golden set. |
+
+## Status / roadmap
+
+- **M0** — methodology, specs, schemas, templates, reference CLI implementing all gates, gate + golden tests, docs-sync generator. ✅
+- **M1** — MCP server (`sb serve` + `mcp-config`), sandboxed `sb hook` (native executables, hard timeout, TLS, env scrub), `sb doctor`, `ask` facade, `sb.yaml` / `.sb/config.yaml`, semver `core` checks, typed links + `neighbors`, gated `accept`. ✅
+- **M2** — local distiller presets (`sb distill` deterministic trajectory extraction into `staging/`), local pack install (`sb install`). ✅
+- **M3** — hosted plugin registry (share domain cards, connectors, and packs). Planned.
+- Deferred by design (`docs/MANIFESTO.md` §15): `sb sleep`, `sb agenda`, `mounts:`, procedural loop, channel auth, duplicate-merge UI.
+
+## Contributing & License
+
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Licensed under the **MIT License** — see [LICENSE](LICENSE).

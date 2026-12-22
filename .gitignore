@@ -1,0 +1,5 @@
+# SB — build/cache artifacts (index is rebuildable, never source of truth)
+.sb/
+.DS_Store
+# Rust build artifacts (Cargo target is rebuildable, never committed)
+/rust/target/

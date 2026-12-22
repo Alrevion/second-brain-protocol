@@ -1,0 +1,11 @@
+{
+  "name": "experiment-engine",
+  "type": "domain-card",
+  "version": "0.4.0",
+  "core": ">=0.4 <0.5",
+  "hooks": ["question"],
+  "failure_policy": "fail-closed",
+  "description": "Domain card for engine development (Experiment Engine): registry-first lookups, run-protocols, method registry discipline, failure-aware distillation",
+  "provenance": "docs/PRIOR-ART.md#reasoningbank--google-cloud-ai-research-arxiv250925140",
+  "author": "SB core examples"
+}

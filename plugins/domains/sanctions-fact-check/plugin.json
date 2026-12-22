@@ -1,0 +1,13 @@
+{
+  "name": "sanctions-fact-check",
+  "type": "domain-card",
+  "version": "0.4.0",
+  "core": ">=0.4 <0.5",
+  "hooks": [
+    "question"
+  ],
+  "failure_policy": "fail-closed",
+  "description": "Evidence rules for sanctions/legal fact-checking: primary-list hierarchy, cross-check requirements, high volatility of statuses",
+  "provenance": "docs/PRIOR-ART.md#hierarchy-of-evidence",
+  "author": "SB core examples"
+}

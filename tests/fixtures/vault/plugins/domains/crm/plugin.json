@@ -1,0 +1,10 @@
+{
+  "name": "crm-lite",
+  "type": "domain-card",
+  "version": "0.3.1",
+  "core": ">=0.3 <0.4",
+  "hooks": ["question"],
+  "failure_policy": "fail-closed",
+  "description": "Evidence rules for client relationship memory",
+  "author": "SB tests"
+}

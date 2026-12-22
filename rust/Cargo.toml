@@ -1,0 +1,30 @@
+[package]
+name = "sb"
+version = "0.4.0"
+edition = "2021"
+description = "SB — Second Brain reference runtime: envelope model, indexer, hybrid retrieval, loop gates, MCP server"
+license = "MIT"
+readme = "../README.md"
+repository = "https://github.com/Alrevion/second-brain-protocol"
+homepage = "https://github.com/Alrevion/second-brain-protocol"
+keywords = ["second-brain", "mcp", "knowledge-base", "markdown", "ai-agents"]
+categories = ["command-line-utilities", "database"]
+
+[lib]
+name = "sb"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sb"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[profile.release]
+opt-level = 2

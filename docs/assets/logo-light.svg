@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" role="img" aria-label="SB — Second Brain">
+  <g transform="translate(32 45) scale(1 0.56) rotate(45)">
+    <rect x="-19" y="-19" width="38" height="38" rx="6" fill="#FFFFFF" stroke="#A1A1AA" stroke-width="3.6" stroke-dasharray="5 4"/>
+  </g>
+  <g transform="translate(32 33) scale(1 0.56) rotate(45)">
+    <rect x="-19" y="-19" width="38" height="38" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="4.4"/>
+  </g>
+  <g transform="translate(32 21) scale(1 0.56) rotate(45)">
+    <rect x="-19" y="-19" width="38" height="38" rx="6" fill="#FFFFFF" fill-opacity="0.95" stroke="#18181B" stroke-width="4.2"/>
+    <circle cx="0" cy="0" r="5" fill="#D97706"/>
+  </g>
+</svg>

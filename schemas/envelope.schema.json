@@ -1,0 +1,291 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "sb/schemas/envelope.schema.json",
+  "title": "SB atom envelope v0.4.0 (sparse; validated AFTER defaults expansion)",
+  "description": "Validated on the EXPANDED form: the reader applies type-registry defaults and implied fields (id = filename stem minus -vN, title = first H1, version = trailing -vN, mutability/class from the type) before validation. On disk, fields equal to defaults are omitted. The docs/ENVELOPE.md field table is generated from this file (`sb gen-docs`) — edit the schema, not the table.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "x-sb": {
+        "meaning": "atom type → registry selection",
+        "default": "seed",
+        "stored": "always — omission means seed"
+      }
+    },
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "x-sb": {
+        "meaning": "routing/filter key; selects the domain card",
+        "default": "inbox",
+        "stored": "always (one word)"
+      }
+    },
+    "status": {
+      "type": "string",
+      "minLength": 2,
+      "x-sb": {
+        "meaning": "lifecycle; the value enum is owned by the type",
+        "default": "per type (registry)",
+        "stored": "only when ≠ default"
+      }
+    },
+    "depth": {
+      "enum": ["L1", "L2", "L3", "L4", null],
+      "x-sb": {
+        "meaning": "declared ceiling; L0 is a de-escalation, never declared",
+        "default": "—",
+        "stored": "protocols and micro-notes"
+      }
+    },
+    "verdict": {
+      "enum": ["works", "fails", "partial", "unresolved", "degraded", null],
+      "x-sb": {
+        "meaning": "outcome of the declared test or source cross-check",
+        "default": "—",
+        "stored": "any atom with a verdict"
+      }
+    },
+    "conf": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1,
+      "x-sb": {
+        "meaning": "confidence 0..1",
+        "default": "—",
+        "stored": "with works/fails/partial"
+      }
+    },
+    "cls": {
+      "enum": ["seed", "observed", "commitment", "value", "decision", "verified"],
+      "x-sb": {
+        "meaning": "epistemic class override; defaults from the type registry",
+        "default": "type registry class",
+        "stored": "only when the atom deviates; never upgrades to verified"
+      }
+    },
+    "stability": {
+      "enum": ["invariant", "env-bound", "volatile", null],
+      "x-sb": {
+        "meaning": "how long the fact stays true",
+        "default": "type default, else the domain card's stability_default",
+        "stored": "when ≠ type/card default; always for verified"
+      }
+    },
+    "env": {
+      "type": ["object", "null"],
+      "additionalProperties": { "type": ["string", "number", "boolean"] },
+      "x-sb": {
+        "meaning": "environment fingerprint (engine version, instance class, seeds, …)",
+        "default": "—",
+        "stored": "env-bound only"
+      }
+    },
+    "recheck": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "x-sb": {
+        "meaning": "re-check date",
+        "default": "—",
+        "stored": "volatile only (required)"
+      }
+    },
+    "due": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "x-sb": {
+        "meaning": "due date for promises and follow-ups",
+        "default": "—",
+        "stored": "commitment-like types"
+      }
+    },
+    "scope": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "trust partition: work | private | client:<id>",
+        "default": "work",
+        "stored": "private and client scopes only"
+      }
+    },
+    "local": {
+      "type": ["boolean", "null"],
+      "x-sb": {
+        "meaning": "never leaves this machine through SB tooling (no cloud embeddings, hidden from non-local sessions)",
+        "default": "false",
+        "stored": "local: true only"
+      }
+    },
+    "from": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "lineage: clones, promotions, v2+",
+        "default": "—",
+        "stored": "when lineage exists"
+      }
+    },
+    "inherited": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "evidence inherited through from and NOT re-verified",
+        "default": "—",
+        "stored": "with from (promotions and clones)"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "declared diff vs the previous version",
+        "default": "—",
+        "stored": "required, non-empty, when version > 1"
+      }
+    },
+    "src": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "provenance into Tier R (raw files, logs, letters)",
+        "default": "—",
+        "stored": "observed/commitment/micro; protocols cite in §Evidence"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "explicit cross-links",
+        "default": "body [[wiki-links]]",
+        "stored": "non-body links only"
+      }
+    },
+    "aliases": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "identity hints for resolution",
+        "default": "—",
+        "stored": "contact/company types"
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "x-sb": {
+        "meaning": "free tags",
+        "default": "—",
+        "stored": "optional"
+      }
+    },
+    "parameters": {
+      "type": ["object", "null"],
+      "x-sb": {
+        "meaning": "what varies on clone — the applicability contract: every key must be supplied and equal for an L0 exit",
+        "default": "—",
+        "stored": "protocols whose answer depends on conditions"
+      }
+    },
+    "method": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "one-line method name (the registry row)",
+        "default": "—",
+        "stored": "protocols that belong in a method registry"
+      }
+    },
+    "transfer": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "conditions for reusing the method elsewhere",
+        "default": "—",
+        "stored": "with method"
+      }
+    },
+    "basis": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "why an invariant cannot rot",
+        "default": "—",
+        "stored": "required when stability: invariant"
+      }
+    },
+    "supersedes": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "id of the atom this one revises (a different id, not a version bump)",
+        "default": "—",
+        "stored": "decisions/values/protocols revised by a newer atom"
+      }
+    },
+    "producer": {
+      "type": ["string", "null"],
+      "x-sb": {
+        "meaning": "plugin that produced the atom",
+        "default": "—",
+        "stored": "plugin-produced atoms; never together with cls: verified"
+      }
+    },
+    "date": {
+      "type": ["string", "null"],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "x-sb": {
+        "meaning": "filing date",
+        "default": "—",
+        "stored": "optional; registry sort falls back to file mtime"
+      }
+    },
+    "title": {
+      "type": ["string", "null"],
+      "minLength": 3,
+      "x-sb": {
+        "meaning": "display title",
+        "default": "first H1, else filename",
+        "stored": "only when ≠ H1"
+      }
+    },
+    "name": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "x-sb": {
+        "meaning": "display name of an entity (contact, company)",
+        "default": "—",
+        "stored": "contact/company — required by the type registry"
+      }
+    }
+  },
+  "required": ["type", "domain"],
+  "additionalProperties": true,
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "protocol" } } },
+      "then": { "required": ["depth", "verdict", "stability"] } },
+    { "if": { "properties": { "verdict": { "enum": ["works", "fails", "partial"] } } },
+      "then": { "required": ["conf"] } },
+    { "if": {
+        "allOf": [
+          { "properties": { "stability": { "const": "volatile" } }, "required": ["stability"] },
+          { "not": { "anyOf": [
+              { "properties": { "type": { "const": "commitment" } }, "required": ["type"] },
+              { "properties": { "mutability": { "const": "current" } }, "required": ["mutability"] }
+          ] } }
+        ] },
+      "then": { "required": ["recheck"] } },
+    { "if": { "properties": { "stability": { "const": "env-bound" } } },
+      "then": { "required": ["env"], "properties": { "env": { "minProperties": 1 } } } },
+    { "if": {
+        "allOf": [
+          { "properties": { "stability": { "const": "invariant" } }, "required": ["stability"] },
+          { "not": { "properties": { "cls": { "const": "observed" } }, "required": ["cls"] } }
+        ] },
+      "then": { "required": ["basis"] } },
+    { "if": { "properties": { "type": { "const": "event" } } },
+      "then": { "required": ["src"] } },
+    { "if": { "properties": { "type": { "const": "commitment" } } },
+      "then": { "required": ["due", "src"] } },
+    { "if": { "properties": { "type": { "const": "contact" } } },
+      "then": { "required": ["name"] } },
+    { "if": { "properties": { "type": { "const": "company" } } },
+      "then": { "required": ["name"] } }
+  ]
+}
