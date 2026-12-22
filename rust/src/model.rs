@@ -695,6 +695,9 @@ pub fn l0_blockers(
         blockers.push("version is shadowed by a newer filing".into());
     }
     let status = get_string(atom, "status");
+    if cls == "verified" && status == "open" {
+        blockers.push("status is 'open' — unfinished protocol cannot close L0".into());
+    }
     if matches!(
         status.as_str(),
         "superseded" | "cancelled" | "archived" | "discarded"
@@ -767,4 +770,64 @@ pub fn l0_blockers(
         ));
     }
     blockers
+}
+
+/// Atoms that must wait in `staging/` for explicit human confirmation before
+/// entering `memory/`: L0-closing verified protocols, personal decisions/values/
+/// commitments, and private-scope records. External findings and logs (`seed`,
+/// `event`, `micro`, `synthesis`, CRM cards in non-private scope) auto-accept.
+pub fn needs_human_confirmation(atom: &Value) -> bool {
+    let cls = get_string(atom, "cls");
+    let ty = get_string(atom, "type");
+    let scope = get_str(atom, "scope").unwrap_or("work");
+    cls == "verified"
+        || matches!(ty.as_str(), "decision" | "value" | "commitment")
+        || scope == "private"
+}
+
+/// True if the atom cites provenance in frontmatter `src` or has non-empty
+/// non-comment content under an `## Evidence` / `## N. Evidence` heading.
+pub fn has_evidence(atom: &Value, body: &str) -> bool {
+    if !as_list(atom.get("src")).is_empty() {
+        return true;
+    }
+    let mut in_evidence = false;
+    let mut section_lines: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("## ") {
+            if in_evidence {
+                break;
+            }
+            let heading = rest.trim().to_ascii_lowercase();
+            let stripped = heading
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ')
+                .trim();
+            if stripped == "evidence" || stripped.starts_with("evidence ") {
+                in_evidence = true;
+                continue;
+            }
+        } else if in_evidence {
+            section_lines.push(trimmed);
+        }
+    }
+    if !in_evidence {
+        return false;
+    }
+    let joined = section_lines.join("\n");
+    // Strip HTML comments (<!-- ... -->) before checking for real content.
+    let mut cleaned = String::new();
+    let mut rest = joined.as_str();
+    while let Some(start) = rest.find("<!--") {
+        cleaned.push_str(&rest[..start]);
+        match rest[start + 4..].find("-->") {
+            Some(end) => rest = &rest[start + 4 + end + 3..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    cleaned.push_str(rest);
+    !cleaned.trim().is_empty()
 }

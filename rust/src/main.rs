@@ -41,7 +41,7 @@ type HashMap = std::collections::HashMap<String, Vec<String>>;
 
 /// Flags that take no value (argparse store_true equivalents). Every other
 /// `--name` consumes the next token as its value (or `--name=value` inline).
-const BOOL_FLAGS: [&str; 8] = [
+const BOOL_FLAGS: [&str; 12] = [
     "embed",
     "history",
     "local",
@@ -50,12 +50,16 @@ const BOOL_FLAGS: [&str; 8] = [
     "own",
     "check",
     "confirm-verified",
+    "confirm-personal",
+    "stage-only",
+    "verified",
+    "unverified",
 ];
 
 fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
     let cmd = it.next().unwrap_or_else(|| {
         eprintln!(
-            "usage: sb <command> [args]\ncommands: init capture promote accept index search \
+            "usage: sb <command> [args]\ncommands: init capture put promote accept index search \
                    show neighbors hit run registry audit check doctor serve mcp-config distill \
                    install hook gen-docs"
         );
@@ -122,7 +126,7 @@ fn main() {
         run(first, argv);
     } else {
         eprintln!(
-            "usage: sb <command> [args]\ncommands: init capture promote accept index search show \
+            "usage: sb <command> [args]\ncommands: init capture put promote accept index search show \
              neighbors hit run registry audit check doctor serve mcp-config distill install hook \
              gen-docs"
         );
@@ -144,7 +148,27 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             let text = args.pos(0);
             let vault = PathBuf::from(args.pos(1));
             let domain = args.value("domain").unwrap_or_else(|| "inbox".into());
-            println!("{}", ops::cmd_capture(&vault, &text, &domain));
+            match ops::cmd_capture(&vault, &text, &domain) {
+                Ok(out) => println!("{}", out),
+                Err(e) => fail(&e),
+            }
+        }
+        "put" => {
+            let vault = root_of(&args);
+            let raw = if let Some(json_str) = args.value("json") {
+                json_str
+            } else if let Some(file_path) = args.value("file") {
+                std::fs::read_to_string(&file_path)
+                    .unwrap_or_else(|e| fail(&format!("cannot read {}: {}", file_path, e)))
+            } else {
+                fail("usage: sb put [VAULT] (--json '{...}' | --file atom.json) [--stage-only]");
+            };
+            let input: Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|e| fail(&format!("invalid JSON: {}", e)));
+            match ops::cmd_put(&vault, &input, args.flag("stage-only")) {
+                Ok(text) => println!("{}", text),
+                Err(e) => fail(&e),
+            }
         }
         "promote" => {
             if args.positional.len() < 2 {
@@ -167,7 +191,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         }
         "accept" => {
             if args.positional.is_empty() {
-                fail("usage: sb accept <staged-ref> [VAULT] [--domain D] [--confirm-verified]");
+                fail("usage: sb accept <staged-ref> [VAULT] [--domain D] [--confirm-verified] [--confirm-personal]");
             }
             let vault = PathBuf::from(args.pos(1));
             match ops::cmd_accept(
@@ -175,6 +199,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 &args.pos(0),
                 args.value("domain").as_deref(),
                 args.flag("confirm-verified"),
+                args.flag("confirm-personal"),
             ) {
                 Ok(text) => println!("{}", text),
                 Err(e) => fail(&e),
@@ -213,6 +238,8 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 session_local: args.flag("local"),
                 l0_only: args.flag("l0"),
                 include_cards: args.flag("cards"),
+                verified_only: args.flag("verified"),
+                unverified_only: args.flag("unverified"),
                 scope,
             };
             let outcome = search::search(&vault, &query, &opts).unwrap_or_else(|e| fail(&e));
@@ -228,6 +255,18 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
             for (i, (_, atom, flags, title, _)) in outcome.results.iter().enumerate() {
                 println!("{}", search::format_hit(i + 1, atom, flags, title));
+            }
+            if !outcome.results.is_empty() {
+                let n_ver = outcome
+                    .results
+                    .iter()
+                    .filter(|(_, atom, _, _, _)| sb::model::get_string(atom, "cls") == "verified")
+                    .count();
+                println!(
+                    "({} verified, {} unverified)",
+                    n_ver,
+                    outcome.results.len() - n_ver
+                );
             }
             if !outcome.cards.is_empty() {
                 println!("\ndomain cards:");

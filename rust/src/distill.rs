@@ -376,7 +376,6 @@ pub fn cmd_distill(
         failures_note
     );
 
-    std::fs::create_dir_all(root.join("staging")).ok();
     let base = format!(
         "dist-{}-{}-01.md",
         today_iso(),
@@ -389,12 +388,18 @@ pub fn cmd_distill(
         out = root.join("staging").join(format!("{}-{}.md", stem, suffix));
         suffix += 1;
     }
-    std::fs::write(&out, &body).map_err(|e| e.to_string())?;
     let rel = out
         .strip_prefix(root)
         .unwrap_or(&out)
         .to_string_lossy()
-        .to_string();
+        .replace('\\', "/");
+    let _ = crate::frontmatter::parse(&body)
+        .map_err(|e| format!("generated malformed draft: {}", e.0))?;
+    // Distilled drafts intentionally keep `producer:` on `type: protocol` as a
+    // quarantine marker — `accept` and `index_vault` reject plugin-produced
+    // `cls: verified` until a human reviews and removes `producer:`.
+    std::fs::create_dir_all(root.join("staging")).ok();
+    std::fs::write(&out, &body).map_err(|e| e.to_string())?;
     Ok(format!(
         "distilled: {} -> {} (staged; producer={}, verdict unresolved — never auto-verified)",
         source, rel, producer

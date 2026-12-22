@@ -20,4 +20,4 @@ pub mod search;
 pub mod store;
 pub mod util;
 
-pub const VERSION: &str = "0.4.0";
+pub const VERSION: &str = "0.4.1";

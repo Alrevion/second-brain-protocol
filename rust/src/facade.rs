@@ -58,6 +58,8 @@ pub fn ask(root: &Path, question: &str, opts: &AskOpts) -> String {
         session_local: opts.session_local,
         l0_only: false,
         include_cards: false,
+        verified_only: false,
+        unverified_only: false,
     };
     let outcome = search::search(root, question, &search_opts).unwrap_or(SearchOutcome::empty());
     let results = &outcome.results;

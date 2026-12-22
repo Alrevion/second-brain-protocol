@@ -40,7 +40,9 @@ fn tools() -> Value {
                 "depth": {"type": "string"}, "history": {"type": "boolean"},
                 "params": {"type": "object"}, "env": {"type": "object"},
                 "scope": {"type": "string"}, "local": {"type": "boolean"},
-                "l0": {"type": "boolean"}, "cards": {"type": "boolean"}
+                "l0": {"type": "boolean"}, "cards": {"type": "boolean"},
+                "verified_only": {"type": "boolean", "description": "return only cls=verified protocols"},
+                "unverified_only": {"type": "boolean", "description": "return only unverified atoms (seed/observed/decision/value/commitment)"}
             },
             "required": ["query"]
         })),
@@ -61,6 +63,46 @@ fn tools() -> Value {
             "type": "object",
             "properties": {"text": {"type": "string"}, "domain": {"type": "string"}},
             "required": ["text"]
+        })),
+        ("put", "Closed structured write gate: validates before creating any file. External/log/seed/observed atoms (non-private) auto-enter memory/<domain>/ and re-index; verified protocols, decision/value/commitment, and scope=private always stage for explicit accept confirmation.", json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "id": {"type": "string", "description": "optional lowercase filename stem"},
+                "version": {"type": "integer", "minimum": 1},
+                "type": {"type": "string", "description": "seed|protocol|micro|event|commitment|decision|value|synthesis|contact|company|deal"},
+                "domain": {"type": "string"},
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "status": {"type": "string"},
+                "depth": {"type": "string", "enum": ["L1", "L2", "L3", "L4"]},
+                "verdict": {"type": "string", "enum": ["works", "fails", "partial", "unresolved", "degraded"]},
+                "conf": {"type": "number", "minimum": 0, "maximum": 1},
+                "cls": {"type": "string", "enum": ["seed", "observed", "commitment", "value", "decision", "verified"]},
+                "stability": {"type": "string", "enum": ["invariant", "env-bound", "volatile"]},
+                "env": {"type": "object"},
+                "recheck": {"type": "string", "description": "YYYY-MM-DD (required for volatile)"},
+                "due": {"type": "string", "description": "YYYY-MM-DD (required for commitment)"},
+                "scope": {"type": "string", "description": "work | private | client:<id>"},
+                "local": {"type": "boolean"},
+                "from": {"type": "array", "items": {"type": "string"}},
+                "inherited": {"type": "array", "items": {"type": "string"}},
+                "changes": {"type": "array", "items": {"type": "string"}},
+                "src": {"type": "array", "items": {"type": "string"}},
+                "links": {"type": "array", "items": {"type": "string"}},
+                "aliases": {"type": "array", "items": {"type": "string"}},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "parameters": {"type": "object"},
+                "method": {"type": "string"},
+                "transfer": {"type": "string"},
+                "basis": {"type": "string"},
+                "supersedes": {"type": "string"},
+                "producer": {"type": "string"},
+                "date": {"type": "string", "description": "YYYY-MM-DD"},
+                "name": {"type": "string"},
+                "stage_only": {"type": "boolean", "description": "force staging even for auto-accepted classes"}
+            },
+            "required": ["type", "domain"]
         })),
         ("promote", "Seed -> staged protocol (push -> pull door)", json!({
             "type": "object",
@@ -106,12 +148,13 @@ fn tools() -> Value {
             },
             "required": []
         })),
-        ("accept", "Gate-checked accept from staging/ into memory/<domain>/ + re-index (verified requires confirm_verified=true)", json!({
+        ("accept", "Gate-checked accept from staging/ into memory/<domain>/ + re-index (verified requires status=done, decisive verdict, evidence, and confirm_verified=true; personal/decision/value/commitment/private requires confirm_personal=true)", json!({
             "type": "object",
             "properties": {
                 "ref": {"type": "string", "description": "staged filename, stem, or staging/... path"},
                 "domain": {"type": "string", "description": "optional target domain override"},
-                "confirm_verified": {"type": "boolean", "description": "required when cls=verified after human review"}
+                "confirm_verified": {"type": "boolean", "description": "required when cls=verified after human review"},
+                "confirm_personal": {"type": "boolean", "description": "required when type is decision/value/commitment or scope=private after owner confirmation"}
             },
             "required": ["ref"]
         })),
@@ -206,6 +249,14 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
                 session_local: args.get("local").and_then(Value::as_bool).unwrap_or(false),
                 l0_only: args.get("l0").and_then(Value::as_bool).unwrap_or(false),
                 include_cards: args.get("cards").and_then(Value::as_bool).unwrap_or(false),
+                verified_only: args
+                    .get("verified_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                unverified_only: args
+                    .get("unverified_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             };
             let outcome = search::search(root, &s("query"), &opts)?;
             let mut lines: Vec<String> = if outcome.results.is_empty() {
@@ -228,6 +279,18 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             };
             for (path, card_name, domains) in &outcome.cards {
                 lines.push(format!("card: {} | {} | {}", card_name, domains, path));
+            }
+            if !outcome.results.is_empty() {
+                let n_ver = outcome
+                    .results
+                    .iter()
+                    .filter(|(_, atom, _, _, _)| model::get_string(atom, "cls") == "verified")
+                    .count();
+                lines.push(format!(
+                    "({} verified, {} unverified)",
+                    n_ver,
+                    outcome.results.len() - n_ver
+                ));
             }
             if !outcome.vector {
                 lines.push("(semantic channel off: no vectors)".into());
@@ -257,7 +320,7 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             &default_scope(),
             args.get("local").and_then(Value::as_bool).unwrap_or(false),
         ),
-        "capture" => Ok(crate::ops::cmd_capture(
+        "capture" => crate::ops::cmd_capture(
             root,
             &s("text"),
             &if s("domain").is_empty() {
@@ -265,7 +328,14 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             } else {
                 s("domain")
             },
-        )),
+        ),
+        "put" => {
+            let stage_only = args
+                .get("stage_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            crate::ops::cmd_put(root, &Value::Object(args.clone()), stage_only)
+        }
         "promote" => crate::ops::cmd_promote(
             root,
             &s("seed"),
@@ -326,6 +396,9 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             &s("ref"),
             args.get("domain").and_then(Value::as_str),
             args.get("confirm_verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            args.get("confirm_personal")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         ),

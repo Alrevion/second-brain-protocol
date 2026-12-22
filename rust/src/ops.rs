@@ -4,12 +4,461 @@ use crate::frontmatter::parse;
 use crate::model;
 use crate::util::{add_days_iso, read_text, sha256_hex, slug, today_iso};
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 
-pub fn cmd_capture(root: &Path, text: &str, domain: &str) -> String {
+const PUT_ALLOWED_KEYS: [&str; 33] = [
+    "id",
+    "version",
+    "body",
+    "stage_only",
+    "type",
+    "domain",
+    "status",
+    "depth",
+    "verdict",
+    "conf",
+    "cls",
+    "stability",
+    "env",
+    "recheck",
+    "due",
+    "scope",
+    "local",
+    "from",
+    "inherited",
+    "changes",
+    "src",
+    "links",
+    "aliases",
+    "tags",
+    "parameters",
+    "method",
+    "transfer",
+    "basis",
+    "supersedes",
+    "producer",
+    "date",
+    "title",
+    "name",
+];
+
+const PUT_FRONTMATTER_ORDER: [&str; 29] = [
+    "type",
+    "domain",
+    "date",
+    "status",
+    "depth",
+    "verdict",
+    "conf",
+    "cls",
+    "stability",
+    "env",
+    "recheck",
+    "due",
+    "scope",
+    "local",
+    "from",
+    "inherited",
+    "changes",
+    "src",
+    "links",
+    "aliases",
+    "tags",
+    "parameters",
+    "method",
+    "transfer",
+    "basis",
+    "supersedes",
+    "producer",
+    "title",
+    "name",
+];
+
+fn valid_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain != "."
+        && domain != ".."
+        && !domain.contains('/')
+        && !domain.contains('\\')
+        && !domain.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn yaml_quote_str(s: &str) -> Result<String, String> {
+    if s.contains('\n') || s.contains('\r') || s.contains('\0') {
+        return Err("frontmatter string values cannot contain newlines or NUL bytes".into());
+    }
+    let low = s.to_ascii_lowercase();
+    let needs_quote = s.is_empty()
+        || s.trim() != s
+        || matches!(low.as_str(), "null" | "~" | "true" | "false")
+        || s.parse::<f64>().is_ok()
+        || s.chars().any(|c| {
+            matches!(
+                c,
+                ':' | '#'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | ','
+                    | '\''
+                    | '"'
+                    | '&'
+                    | '*'
+                    | '!'
+                    | '|'
+                    | '>'
+                    | '%'
+                    | '@'
+                    | '`'
+            )
+        });
+    if !needs_quote {
+        return Ok(s.to_string());
+    }
+    if !s.contains('"') {
+        return Ok(format!("\"{}\"", s));
+    }
+    if !s.contains('\'') {
+        return Ok(format!("'{}'", s));
+    }
+    Err(format!(
+        "frontmatter string cannot contain both single and double quotes: {}",
+        s
+    ))
+}
+
+fn render_yaml_scalar(v: &Value) -> Result<String, String> {
+    match v {
+        Value::Null => Ok("null".into()),
+        Value::Bool(b) => Ok(if *b { "true" } else { "false" }.into()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::String(s) => yaml_quote_str(s),
+        _ => Err("nested arrays/objects are not supported in scalar position".into()),
+    }
+}
+
+fn render_yaml_value(v: &Value) -> Result<String, String> {
+    match v {
+        Value::Array(items) => {
+            let mut rendered = Vec::with_capacity(items.len());
+            for item in items {
+                rendered.push(render_yaml_scalar(item)?);
+            }
+            Ok(format!("[{}]", rendered.join(", ")))
+        }
+        Value::Object(map) => {
+            let mut rendered = Vec::with_capacity(map.len());
+            for (k, val) in map {
+                if k.trim().is_empty()
+                    || k.contains(':')
+                    || k.contains(',')
+                    || k.contains('}')
+                    || k.contains('{')
+                    || k.contains('\n')
+                    || k.contains('\r')
+                {
+                    return Err(format!("invalid inline object key '{}'", k));
+                }
+                rendered.push(format!("{}: {}", k, render_yaml_scalar(val)?));
+            }
+            Ok(format!("{{{}}}", rendered.join(", ")))
+        }
+        _ => render_yaml_scalar(v),
+    }
+}
+
+fn check_id_collision(root: &Path, new_id: &str, new_ver: i64) -> Result<(), String> {
+    let (_, existing_atoms, _) = crate::store::load_atoms(root, &[]);
+    for existing in &existing_atoms {
+        if model::get_string(existing, "id") == new_id
+            && existing.get("version").and_then(Value::as_i64).unwrap_or(1) == new_ver
+        {
+            return Err(format!(
+                "refused: concurrent version conflict — {} v{} already exists at {}",
+                new_id,
+                new_ver,
+                model::get_string(existing, "_rel")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn type_prefix(ty: &str) -> &str {
+    match ty {
+        "protocol" => "exp",
+        "micro" => "note",
+        "event" => "evt",
+        "commitment" => "cmt",
+        "decision" => "dec",
+        "value" => "val",
+        "synthesis" => "syn",
+        "contact" => "cnt",
+        "company" => "org",
+        "deal" => "deal",
+        _ => "seed",
+    }
+}
+
+fn check_accept_gates(
+    atom: &Value,
+    body: &str,
+    confirm_verified: bool,
+    confirm_personal: bool,
+) -> Result<(), String> {
+    let cls = model::get_string(atom, "cls");
+    let ty = model::get_string(atom, "type");
+    let scope = model::get_str(atom, "scope").unwrap_or("work");
+    if cls == "verified" {
+        let status = model::get_string(atom, "status");
+        if status != "done" {
+            return Err(format!(
+                "refused: cls: verified requires status: done (got '{}')",
+                status
+            ));
+        }
+        let verdict = model::get_string(atom, "verdict");
+        if !matches!(verdict.as_str(), "works" | "fails" | "partial") {
+            return Err(format!(
+                "refused: cls: verified requires a decisive verdict (works/fails/partial, got '{}')",
+                verdict
+            ));
+        }
+        if !model::has_evidence(atom, body) {
+            return Err(
+                "refused: cls: verified requires evidence — set frontmatter 'src' or fill \
+                 the '## Evidence' section"
+                    .into(),
+            );
+        }
+        if !confirm_verified {
+            return Err(
+                "refused: cls: verified never auto-accepts (MANIFESTO §9.3) — pass \
+                 confirm_verified=true (--confirm-verified) after review"
+                    .into(),
+            );
+        }
+    } else if model::needs_human_confirmation(atom) && !confirm_personal {
+        return Err(format!(
+            "refused: personal/decision atom (type={}, scope={}) requires human confirmation — \
+             pass confirm_personal=true (--confirm-personal) after owner review",
+            ty, scope
+        ));
+    }
+    Ok(())
+}
+
+/// Closed structured write gate: validates strictly BEFORE creating any file.
+/// External/log/seed/observed atoms in non-private scope auto-enter `memory/<domain>/`
+/// and are indexed immediately; `verified` protocols, personal decisions/values/
+/// commitments, and `scope: private` records always wait in `staging/` for explicit
+/// human confirmation via `accept`.
+pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<String, String> {
+    let obj = input
+        .as_object()
+        .ok_or_else(|| "refused: input must be a JSON object".to_string())?;
+    for key in obj.keys() {
+        if !PUT_ALLOWED_KEYS.contains(&key.as_str()) {
+            return Err(format!(
+                "refused: unknown field '{}' (use only envelope fields, id, version, body, stage_only)",
+                key
+            ));
+        }
+    }
+    let reg = model::load(root);
+    if !reg.errors.is_empty() {
+        return Err(format!(
+            "refused: vault registry has errors — {}",
+            reg.errors.join("; ")
+        ));
+    }
+
+    let ty = obj
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("seed")
+        .to_string();
+    let domain = obj
+        .get("domain")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("inbox")
+        .to_string();
+    if !valid_domain(&domain) {
+        return Err(format!("refused: invalid domain '{}'", domain));
+    }
+
+    let title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let raw_body = obj
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim_matches('\n')
+        .to_string();
+    let stage_only = stage_only_flag
+        || obj
+            .get("stage_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let version = match obj.get("version") {
+        None | Some(Value::Null) => 1i64,
+        Some(v) => v
+            .as_i64()
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| "refused: version must be an integer >= 1".to_string())?,
+    };
+    let explicit_id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let seed_text = if !title.is_empty() {
+        title.as_str()
+    } else if !raw_body.is_empty() {
+        raw_body.as_str()
+    } else {
+        obj.get("name").and_then(Value::as_str).unwrap_or("atom")
+    };
+    let id = match explicit_id {
+        Some(raw) => raw.to_string(),
+        None => format!(
+            "{}-{}-{}",
+            type_prefix(&ty),
+            today_iso(),
+            slug(seed_text, "atom")
+        ),
+    };
+    let file_name = if version > 1 {
+        format!("{}-v{}.md", id, version)
+    } else {
+        format!("{}.md", id)
+    };
+
+    let mut fm_map: Map<String, Value> = Map::new();
+    fm_map.insert("type".into(), Value::String(ty.clone()));
+    fm_map.insert("domain".into(), Value::String(domain.clone()));
+    for key in PUT_FRONTMATTER_ORDER {
+        if key == "type" || key == "domain" {
+            continue;
+        }
+        if let Some(val) = obj.get(key) {
+            if !val.is_null() {
+                fm_map.insert(key.into(), val.clone());
+            }
+        }
+    }
+    let mut fm_lines = Vec::new();
+    for key in PUT_FRONTMATTER_ORDER {
+        if let Some(val) = fm_map.get(key) {
+            fm_lines.push(format!("{}: {}", key, render_yaml_value(val)?));
+        }
+    }
+    let body_text = if !title.is_empty() && !raw_body.trim_start().starts_with("# ") {
+        if raw_body.is_empty() {
+            format!("# {}\n", title)
+        } else {
+            format!("# {}\n\n{}\n", title, raw_body)
+        }
+    } else if raw_body.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", raw_body)
+    };
+    let markdown = if body_text.is_empty() {
+        format!("---\n{}\n---\n", fm_lines.join("\n"))
+    } else {
+        format!("---\n{}\n---\n\n{}", fm_lines.join("\n"), body_text)
+    };
+
+    // Round-trip guarantee: generated frontmatter must parse cleanly back through
+    // SB's strict YAML subset before hitting disk.
+    let (parsed_meta, parsed_body) =
+        parse(&markdown).map_err(|e| format!("refused: generated invalid frontmatter: {}", e.0))?;
+    let provisional_rel = format!("memory/{}/{}", domain, file_name);
+    let atom = model::expand(&provisional_rel, &parsed_meta, &reg, &parsed_body);
+    let (errors, warnings) = model::validate(&atom, &reg);
+    if !errors.is_empty() {
+        return Err(format!(
+            "refused: write gate rejected atom — {}",
+            errors.join("; ")
+        ));
+    }
+
+    let cls = model::get_string(&atom, "cls");
+    let scope = model::get_str(&atom, "scope").unwrap_or("work");
+    let needs_confirm = model::needs_human_confirmation(&atom);
+    let target_rel = if needs_confirm || stage_only {
+        format!("staging/{}", file_name)
+    } else {
+        provisional_rel.clone()
+    };
+    let dst = root.join(&target_rel);
+    if dst.exists() {
+        return Err(format!(
+            "refused: destination '{}' already exists",
+            target_rel
+        ));
+    }
+    if !(needs_confirm || stage_only) {
+        check_id_collision(root, &model::get_string(&atom, "id"), version)?;
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&dst, &markdown).map_err(|e| e.to_string())?;
+
+    let mut out = if needs_confirm || stage_only {
+        let reason = if cls == "verified" {
+            "cls=verified requires confirm_verified=true (--confirm-verified) in accept"
+        } else if needs_confirm {
+            "personal/decision record requires confirm_personal=true (--confirm-personal) in accept"
+        } else {
+            "staged by request (stage_only=true)"
+        };
+        format!(
+            "staged: {} (type={}, cls={}, scope={}; {})",
+            target_rel, ty, cls, scope, reason
+        )
+    } else {
+        let index_summary = crate::store::index_vault(root, false, &[]);
+        format!(
+            "stored: {} (type={}, cls={}, version=v{}, auto-accepted)\n{}",
+            target_rel,
+            ty,
+            cls,
+            version,
+            index_summary.trim_end()
+        )
+    };
+    for w in warnings {
+        out.push_str(&format!("\nWARN: {}", w));
+    }
+    Ok(out)
+}
+
+pub fn cmd_capture(root: &Path, text: &str, domain: &str) -> Result<String, String> {
+    let domain = domain.trim();
+    if !valid_domain(domain) {
+        return Err(format!("refused: invalid domain '{}'", domain));
+    }
+    let reg = model::load(root);
+    if !reg.errors.is_empty() {
+        return Err(format!(
+            "refused: vault registry has errors — {}",
+            reg.errors.join("; ")
+        ));
+    }
     let target_dir = root.join("memory").join(domain);
-    std::fs::create_dir_all(&target_dir).ok();
     let base = format!("seed-{}-{}.md", today_iso(), slug(text, "capture"));
     let mut path = target_dir.join(&base);
     let mut suffix = 2;
@@ -18,9 +467,27 @@ pub fn cmd_capture(root: &Path, text: &str, domain: &str) -> String {
         path = target_dir.join(format!("{}-{}.md", stem, suffix));
         suffix += 1;
     }
-    std::fs::write(&path, format!("{}\n", text.trim_end())).ok();
-    let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
-    format!("captured: {} (seed, class-isolated until promoted)", rel)
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let content = format!("{}\n", text.trim_end());
+    let (meta, body) = parse(&content).map_err(|e| format!("malformed frontmatter: {}", e.0))?;
+    let atom = model::expand(&rel, &meta, &reg, &body);
+    let (errors, _) = model::validate(&atom, &reg);
+    if !errors.is_empty() {
+        return Err(format!(
+            "refused: capture failed validation — {}",
+            errors.join("; ")
+        ));
+    }
+    std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "captured: {} (seed, class-isolated until promoted)",
+        rel
+    ))
 }
 
 fn find_seed(root: &Path, reference: &str) -> Option<std::path::PathBuf> {
@@ -63,11 +530,14 @@ pub fn cmd_promote(
         .map(String::from)
         .or_else(|| model::get_str(&meta, "domain").map(String::from))
         .unwrap_or_else(|| "inbox".into());
+    if !valid_domain(&seed_domain) {
+        return Err(format!("refused: invalid domain '{}'", seed_domain));
+    }
+    let reg = model::load(root);
     let seed_id = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    std::fs::create_dir_all(root.join("staging")).ok();
     let out = root.join("staging").join(format!(
         "exp-{}-{}-01.md",
         today_iso(),
@@ -88,8 +558,23 @@ pub fn cmd_promote(
          <!-- What this changes; what it supersedes; what it spawns. -->\n",
         seed_domain, depth, recheck, seed_id, seed_id, question, seed_id, question
     );
+    let rel = out
+        .strip_prefix(root)
+        .unwrap_or(&out)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let (draft_meta, draft_body) =
+        parse(&body).map_err(|e| format!("generated malformed draft: {}", e.0))?;
+    let draft_atom = model::expand(&rel, &draft_meta, &reg, &draft_body);
+    let (val_errors, _) = model::validate(&draft_atom, &reg);
+    if !val_errors.is_empty() {
+        return Err(format!(
+            "refused: promoted draft failed validation — {}",
+            val_errors.join("; ")
+        ));
+    }
+    std::fs::create_dir_all(root.join("staging")).ok();
     std::fs::write(&out, body).map_err(|e| e.to_string())?;
-    let rel = out.strip_prefix(root).unwrap_or(&out).to_string_lossy();
     Ok(format!(
         "promoted: seed {} -> {} (staged; review before it enters Tier A)",
         seed_id, rel
@@ -138,12 +623,16 @@ fn find_staged(root: &Path, reference: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Gate-checked promotion from `staging/` into `memory/<domain>/` followed by
-/// immediate re-indexing. `cls: verified` never auto-accepts (MANIFESTO §9.3).
+/// immediate re-indexing. `cls: verified` never auto-accepts (MANIFESTO §9.3)
+/// and requires `status: done`, a decisive verdict, evidence, and
+/// `confirm_verified=true`. Personal/decision/value/commitment/private records
+/// require `confirm_personal=true`.
 pub fn cmd_accept(
     root: &Path,
     reference: &str,
     domain_override: Option<&str>,
     confirm_verified: bool,
+    confirm_personal: bool,
 ) -> Result<String, String> {
     let src = find_staged(root, reference)
         .ok_or_else(|| format!("no staged markdown matching '{}' under staging/", reference))?;
@@ -174,11 +663,7 @@ pub fn cmd_accept(
                 d
             }
         });
-    if target_domain.contains('/')
-        || target_domain.contains('\\')
-        || target_domain == "."
-        || target_domain == ".."
-    {
+    if !valid_domain(&target_domain) {
         return Err(format!(
             "refused: invalid target domain '{}'",
             target_domain
@@ -194,29 +679,11 @@ pub fn cmd_accept(
         ));
     }
     let cls = model::get_string(&atom, "cls");
-    if cls == "verified" && !confirm_verified {
-        return Err(
-            "refused: cls: verified never auto-accepts (MANIFESTO §9.3) — pass \
-             confirm_verified=true (--confirm-verified) after review"
-                .into(),
-        );
-    }
+    check_accept_gates(&atom, &body, confirm_verified, confirm_personal)?;
 
-    let (_, existing_atoms, _) = crate::store::load_atoms(root, &[]);
     let new_id = model::get_string(&atom, "id");
     let new_ver = atom.get("version").and_then(Value::as_i64).unwrap_or(1);
-    for existing in &existing_atoms {
-        if model::get_string(existing, "id") == new_id
-            && existing.get("version").and_then(Value::as_i64).unwrap_or(1) == new_ver
-        {
-            return Err(format!(
-                "refused: concurrent version conflict — {} v{} already exists at {}",
-                new_id,
-                new_ver,
-                model::get_string(existing, "_rel")
-            ));
-        }
-    }
+    check_id_collision(root, &new_id, new_ver)?;
 
     let dst = root.join(&dst_rel);
     if dst.exists() {

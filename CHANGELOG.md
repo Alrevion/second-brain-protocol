@@ -4,6 +4,35 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-22
+
+Hardened write-back, confirmation routing, and index-boundary validation.
+
+### Added
+- Closed structured write gate `sb put` (CLI `--json`/`--file [--stage-only]` and 16th MCP tool `put`
+  with `additionalProperties: false`): rejects unknown fields, builds canonical sparse YAML with a
+  strict `frontmatter::parse` round-trip check, and runs `model::validate` **before** creating any
+  file on disk.
+- Three-track confirmation routing: external/log/draft/CRM records (`seed`, `event`, `micro`,
+  `synthesis`, `contact`, `company`, `deal` in non-private scope) auto-enter `memory/<domain>/` and
+  re-index immediately; `cls: verified` protocols always stage for `confirm_verified=true`;
+  `decision`, `value`, `commitment`, and `scope: private` records always stage for
+  `confirm_personal=true` (`--confirm-personal`).
+- `search` separation flags: `--verified` / `--unverified` (`verified_only` / `unverified_only` in
+  MCP) plus a `(X verified, Y unverified)` summary line.
+
+### Changed
+- `store::index_vault` now runs `model::validate` on every atom before indexing: invalid files
+  written directly to `memory/` are skipped (with warning and `N rejected` count), and previously
+  valid files edited into an invalid state are evicted from `documents`, `chunks`, `chunk_vectors`,
+  and `links`.
+- `accept` for `cls: verified` now requires `status: done`, a decisive verdict (`works` / `fails` /
+  `partial`), evidence (`src` frontmatter or non-empty `## Evidence` section), no `producer:`, and
+  `confirm_verified=true`.
+- `model::l0_blockers` now refuses `status: open` on `cls: verified` protocols.
+- `capture` and `promote` now validate before writing; `distill` validates generated frontmatter
+  syntax while keeping `producer:` as a quarantine marker in `staging/`.
+
 ## [0.4.0] - 2026-12-22
 
 First public open-protocol release with a pure-Rust reference runtime.

@@ -183,7 +183,7 @@ fn init_capture_promote_accept_l0() {
     assert!(out.contains("[verified] usage=1"), "{out}");
 
     let out = stdout(&ok(run_sb(&["doctor", vault.to_str().unwrap()])));
-    assert!(out.contains("sb 0.4.0"), "{out}");
+    assert!(out.contains(&format!("sb {}", sb::VERSION)), "{out}");
     assert!(out.contains("registry:"), "{out}");
     assert!(out.contains("doctor: ok"), "{out}");
 

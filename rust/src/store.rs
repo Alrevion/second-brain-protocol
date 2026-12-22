@@ -277,8 +277,23 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
         || prev_meta.get("chunker").map(String::as_str) != Some(chunker_id);
 
     let mut current: HashMap<String, &Value> = HashMap::new();
+    let mut rejected = 0usize;
     for atom in &atoms {
-        current.insert(model::get_string(atom, "_rel"), atom);
+        let rel = model::get_string(atom, "_rel");
+        let (val_errors, _) = model::validate(atom, &reg);
+        if !val_errors.is_empty() {
+            rejected += 1;
+            push_warn(
+                &mut output,
+                &format!(
+                    "rejected invalid atom, skipped: {}: {}",
+                    rel,
+                    val_errors.join("; ")
+                ),
+            );
+            continue;
+        }
+        current.insert(rel, atom);
     }
     let mut old: HashMap<String, String> = HashMap::new();
     {
@@ -643,9 +658,15 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
         .unwrap();
     }
     let removed = deleted.len();
+    let rejected_note = if rejected > 0 {
+        format!(", {} rejected", rejected)
+    } else {
+        String::new()
+    };
     output.push_str(&format!(
-        "indexed: {} atoms, {} changed, {} removed, {} chunks, {} embeddings, {} shadowed version(s)\n",
-        atoms.len(),
+        "indexed: {} atoms{}, {} changed, {} removed, {} chunks, {} embeddings, {} shadowed version(s)\n",
+        current.len(),
+        rejected_note,
         changed.len(),
         removed,
         n_chunks,

@@ -106,6 +106,8 @@ pub struct SearchOpts<'a> {
     pub session_local: bool,
     pub l0_only: bool,
     pub include_cards: bool,
+    pub verified_only: bool,
+    pub unverified_only: bool,
 }
 
 pub struct Outcome {
@@ -232,6 +234,9 @@ pub fn atom_flags(atom: &Value, env: &Map<String, Value>, today: &str) -> (Vec<S
 }
 
 pub fn search(root: &Path, query: &str, opts: &SearchOpts) -> Result<Outcome, String> {
+    if opts.verified_only && opts.unverified_only {
+        return Err("cannot set both verified_only and unverified_only".into());
+    }
     let conn = open_index(root);
     let session = session_scope(&opts.scope)?;
     let today = crate::util::today_iso();
@@ -305,6 +310,13 @@ pub fn search(root: &Path, query: &str, opts: &SearchOpts) -> Result<Outcome, St
             flags.push("SHADOWED".into());
         }
         if opts.l0_only && !model::l0_blockers(&atom, &opts.params, &opts.env, &today).is_empty() {
+            continue;
+        }
+        let is_verified = model::get_string(&atom, "cls") == "verified";
+        if opts.verified_only && !is_verified {
+            continue;
+        }
+        if opts.unverified_only && is_verified {
             continue;
         }
         let entry = results.entry(path.clone()).or_insert((
