@@ -7,11 +7,12 @@ use rusqlite::Connection;
 use serde_json::{Map, Value};
 use std::path::Path;
 
-const PUT_ALLOWED_KEYS: [&str; 33] = [
+const PUT_ALLOWED_KEYS: [&str; 34] = [
     "id",
     "version",
     "body",
     "stage_only",
+    "verify_urls",
     "type",
     "domain",
     "status",
@@ -255,7 +256,12 @@ fn check_accept_gates(
 /// and are indexed immediately; `verified` protocols, personal decisions/values/
 /// commitments, and `scope: private` records always wait in `staging/` for explicit
 /// human confirmation via `accept`.
-pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<String, String> {
+pub fn cmd_put(
+    root: &Path,
+    input: &Value,
+    stage_only_flag: bool,
+    verify_urls_flag: bool,
+) -> Result<String, String> {
     let obj = input
         .as_object()
         .ok_or_else(|| "refused: input must be a JSON object".to_string())?;
@@ -344,26 +350,11 @@ pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<Stri
         format!("{}.md", id)
     };
 
-    let mut fm_map: Map<String, Value> = Map::new();
-    fm_map.insert("type".into(), Value::String(ty.clone()));
-    fm_map.insert("domain".into(), Value::String(domain.clone()));
-    for key in PUT_FRONTMATTER_ORDER {
-        if key == "type" || key == "domain" {
-            continue;
-        }
-        if let Some(val) = obj.get(key) {
-            if !val.is_null() {
-                fm_map.insert(key.into(), val.clone());
-            }
-        }
-    }
-    let mut fm_lines = Vec::new();
-    for key in PUT_FRONTMATTER_ORDER {
-        if let Some(val) = fm_map.get(key) {
-            fm_lines.push(format!("{}: {}", key, render_yaml_value(val)?));
-        }
-    }
-    let body_text = if !title.is_empty() && !raw_body.trim_start().starts_with("# ") {
+    let first_h1 = raw_body
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("# ").map(str::trim));
+    let body_text = if !title.is_empty() && first_h1.is_none() {
         if raw_body.is_empty() {
             format!("# {}\n", title)
         } else {
@@ -374,11 +365,77 @@ pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<Stri
     } else {
         format!("{}\n", raw_body)
     };
+    let effective_h1 = body_text
+        .lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("# ").map(str::trim));
+
+    let type_entry = reg.entry(&ty).cloned().unwrap_or(Value::Null);
+    let type_defaults = type_entry.get("defaults").cloned().unwrap_or(Value::Null);
+    let default_cls = model::get_str(&type_entry, "class").unwrap_or("");
+    let default_status = model::get_str(&type_defaults, "status").unwrap_or("");
+    let default_stability = model::get_str(&type_defaults, "stability").unwrap_or("");
+
+    let mut fm_map: Map<String, Value> = Map::new();
+    fm_map.insert("type".into(), Value::String(ty.clone()));
+    fm_map.insert("domain".into(), Value::String(domain.clone()));
+    for key in PUT_FRONTMATTER_ORDER {
+        if key == "type" || key == "domain" {
+            continue;
+        }
+        let Some(val) = obj.get(key) else {
+            continue;
+        };
+        if val.is_null() {
+            continue;
+        }
+        // Keep envelopes sparse: omit defaults and redundant frontmatter title == H1.
+        match key {
+            "title" => {
+                if let Some(t) = val.as_str().map(str::trim) {
+                    if t.is_empty() || effective_h1 == Some(t) {
+                        continue;
+                    }
+                }
+            }
+            "scope" if val.as_str().map(str::trim) == Some("work") => continue,
+            "local" if val.as_bool() == Some(false) => continue,
+            "cls" if !default_cls.is_empty() && val.as_str() == Some(default_cls) => continue,
+            "status" if !default_status.is_empty() && val.as_str() == Some(default_status) => {
+                continue;
+            }
+            "stability"
+                if !default_stability.is_empty()
+                    && default_cls != "verified"
+                    && val.as_str() == Some(default_stability) =>
+            {
+                continue;
+            }
+            _ => {}
+        }
+        fm_map.insert(key.into(), val.clone());
+    }
+    let mut fm_lines = Vec::new();
+    for key in PUT_FRONTMATTER_ORDER {
+        if let Some(val) = fm_map.get(key) {
+            fm_lines.push(format!("{}: {}", key, render_yaml_value(val)?));
+        }
+    }
     let markdown = if body_text.is_empty() {
         format!("---\n{}\n---\n", fm_lines.join("\n"))
     } else {
         format!("---\n{}\n---\n\n{}", fm_lines.join("\n"), body_text)
     };
+
+    // Require an explicit domain card for every non-inbox domain so typos and
+    // unmapped folders cannot sneak into the vault.
+    if domain != "inbox" && !reg.card_by_domain.contains_key(&domain) {
+        return Err(format!(
+            "refused: no domain card for '{}' — create plugins/domains/{}/card.md first \
+             (or use domain 'inbox')",
+            domain, domain
+        ));
+    }
 
     // Round-trip guarantee: generated frontmatter must parse cleanly back through
     // SB's strict YAML subset before hitting disk.
@@ -386,12 +443,72 @@ pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<Stri
         parse(&markdown).map_err(|e| format!("refused: generated invalid frontmatter: {}", e.0))?;
     let provisional_rel = format!("memory/{}/{}", domain, file_name);
     let atom = model::expand(&provisional_rel, &parsed_meta, &reg, &parsed_body);
-    let (errors, warnings) = model::validate(&atom, &reg);
+    let (errors, mut warnings) = model::validate(&atom, &reg);
     if !errors.is_empty() {
         return Err(format!(
             "refused: write gate rejected atom — {}",
             errors.join("; ")
         ));
+    }
+
+    let src_list = crate::frontmatter::as_list(atom.get("src"));
+    let src_errors = crate::verify::check_local_src(root, &src_list);
+    if !src_errors.is_empty() {
+        return Err(format!(
+            "refused: invalid src provenance — {}",
+            src_errors.join("; ")
+        ));
+    }
+    let known = crate::verify::known_atom_refs(root);
+    let (graph_errors, graph_warnings) =
+        crate::verify::check_graph_and_lineage(root, &atom, &parsed_body, &known);
+    if !graph_errors.is_empty() {
+        return Err(format!(
+            "refused: lineage/graph gate failed — {}",
+            graph_errors.join("; ")
+        ));
+    }
+    warnings.extend(graph_warnings);
+
+    let do_verify_urls = verify_urls_flag
+        || obj
+            .get("verify_urls")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let mut url_report = Vec::new();
+    if do_verify_urls {
+        let urls = crate::verify::extract_urls(&src_list);
+        let statuses = crate::verify::check_urls(&urls, 8);
+        let mut dead = Vec::new();
+        for st in &statuses {
+            url_report.push(crate::verify::format_url_status(st));
+            match st {
+                crate::verify::UrlStatus::Unreachable { url, reason } => {
+                    dead.push(format!("{} ({})", url, reason));
+                }
+                crate::verify::UrlStatus::Archived {
+                    url, archive_url, ..
+                } => {
+                    warnings.push(format!(
+                        "url '{}' unavailable; Wayback snapshot found: {}",
+                        url, archive_url
+                    ));
+                }
+                crate::verify::UrlStatus::Blocked { url, code } => {
+                    warnings.push(format!(
+                        "url '{}' returned HTTP {} (anti-bot/rate-limit — not treated as dead)",
+                        url, code
+                    ));
+                }
+                crate::verify::UrlStatus::Alive { .. } => {}
+            }
+        }
+        if !dead.is_empty() {
+            return Err(format!(
+                "refused: unreachable URL(s) in src (no Wayback snapshot found) — {}",
+                dead.join("; ")
+            ));
+        }
     }
 
     let cls = model::get_string(&atom, "cls");
@@ -440,6 +557,14 @@ pub fn cmd_put(root: &Path, input: &Value, stage_only_flag: bool) -> Result<Stri
             index_summary.trim_end()
         )
     };
+    for line in url_report {
+        out.push_str(&format!("\nURL: {}", line));
+    }
+    if !crate::verify::has_any_graph_link(&atom, &parsed_body) {
+        out.push_str(
+            "\nHINT: isolated in graph — consider linking related atoms via from/links/[[wiki-links]]",
+        );
+    }
     for w in warnings {
         out.push_str(&format!("\nWARN: {}", w));
     }
@@ -633,6 +758,7 @@ pub fn cmd_accept(
     domain_override: Option<&str>,
     confirm_verified: bool,
     confirm_personal: bool,
+    verify_urls: bool,
 ) -> Result<String, String> {
     let src = find_staged(root, reference)
         .ok_or_else(|| format!("no staged markdown matching '{}' under staging/", reference))?;
@@ -669,14 +795,73 @@ pub fn cmd_accept(
             target_domain
         ));
     }
+    if target_domain != "inbox" && !reg.card_by_domain.contains_key(&target_domain) {
+        return Err(format!(
+            "refused: no domain card for '{}' — create plugins/domains/{}/card.md first \
+             (or pass domain='inbox')",
+            target_domain, target_domain
+        ));
+    }
     let dst_rel = format!("memory/{}/{}", target_domain, file_name);
     let atom = model::expand(&dst_rel, &meta, &reg, &body);
-    let (errors, warnings) = model::validate(&atom, &reg);
+    let (errors, mut warnings) = model::validate(&atom, &reg);
     if !errors.is_empty() {
         return Err(format!(
             "refused: write-back gate failed — {}",
             errors.join("; ")
         ));
+    }
+    let src_list = crate::frontmatter::as_list(atom.get("src"));
+    let src_errors = crate::verify::check_local_src(root, &src_list);
+    if !src_errors.is_empty() {
+        return Err(format!(
+            "refused: invalid src provenance — {}",
+            src_errors.join("; ")
+        ));
+    }
+    let known = crate::verify::known_atom_refs(root);
+    let (graph_errors, graph_warnings) =
+        crate::verify::check_graph_and_lineage(root, &atom, &body, &known);
+    if !graph_errors.is_empty() {
+        return Err(format!(
+            "refused: lineage/graph gate failed — {}",
+            graph_errors.join("; ")
+        ));
+    }
+    warnings.extend(graph_warnings);
+    let mut url_report = Vec::new();
+    if verify_urls {
+        let urls = crate::verify::extract_urls(&src_list);
+        let mut dead = Vec::new();
+        for st in crate::verify::check_urls(&urls, 8) {
+            url_report.push(crate::verify::format_url_status(&st));
+            match st {
+                crate::verify::UrlStatus::Unreachable { url, reason } => {
+                    dead.push(format!("{} ({})", url, reason));
+                }
+                crate::verify::UrlStatus::Archived {
+                    url, archive_url, ..
+                } => {
+                    warnings.push(format!(
+                        "url '{}' unavailable; Wayback snapshot found: {}",
+                        url, archive_url
+                    ));
+                }
+                crate::verify::UrlStatus::Blocked { url, code } => {
+                    warnings.push(format!(
+                        "url '{}' returned HTTP {} (anti-bot/rate-limit — not treated as dead)",
+                        url, code
+                    ));
+                }
+                crate::verify::UrlStatus::Alive { .. } => {}
+            }
+        }
+        if !dead.is_empty() {
+            return Err(format!(
+                "refused: unreachable URL(s) in src (no Wayback snapshot found) — {}",
+                dead.join("; ")
+            ));
+        }
     }
     let cls = model::get_string(&atom, "cls");
     check_accept_gates(&atom, &body, confirm_verified, confirm_personal)?;
@@ -710,6 +895,14 @@ pub fn cmd_accept(
         new_ver,
         index_summary.trim_end()
     );
+    for line in url_report {
+        out.push_str(&format!("\nURL: {}", line));
+    }
+    if !crate::verify::has_any_graph_link(&atom, &body) {
+        out.push_str(
+            "\nHINT: isolated in graph — consider linking related atoms via from/links/[[wiki-links]]",
+        );
+    }
     for w in warnings {
         out.push_str(&format!("\nWARN: {}", w));
     }

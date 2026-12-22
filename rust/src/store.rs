@@ -18,11 +18,6 @@ fn version_strip_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"-v\d+$").unwrap())
 }
 
-fn wiki_link_re() -> &'static regex::Regex {
-    static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]").unwrap())
-}
-
 pub const EXCLUDE_DIRS: [&str; 7] = [
     ".git",
     ".sb",
@@ -541,9 +536,8 @@ pub fn index_vault(root: &Path, want_embed: bool, include: &[String]) -> String 
                     .filter_map(Result::ok)
                     .collect();
                 let joined = texts.join(" ");
-                let re = wiki_link_re();
-                for cap in re.captures_iter(&joined) {
-                    targets.push(("wiki", cap.get(1).unwrap().as_str().trim().to_string()));
+                for target in crate::verify::extract_wiki_links(&joined) {
+                    targets.push(("wiki", target));
                 }
             }
             for parent in meta

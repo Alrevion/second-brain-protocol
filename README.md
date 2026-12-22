@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.4.1" src="https://img.shields.io/badge/version-0.4.1-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Version 0.4.2" src="https://img.shields.io/badge/version-0.4.2-F59E0B?style=flat-square&labelColor=18181B">
   <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
   <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-A1A1AA?style=flat-square&labelColor=18181B"></a>
@@ -80,9 +80,9 @@ sb mcp-config my-vault
 ```
 
 Paste it into Claude Code, Claude Desktop, Cursor, Codex, or any stdio MCP client.
-Agents get **16 gated tools**:
+Agents get **17 gated tools**:
 
-- **Read & gates:** `ask`, `search`, `show`, `neighbors`, `hit`, `registry`, `audit`, `check`, `doctor`
+- **Read & gates:** `ask`, `search`, `show`, `neighbors`, `impact`, `hit`, `registry`, `audit`, `check`, `doctor`
 - **Write & loop:** `capture`, `put`, `promote`, `accept`, `run`, `distill`, `index`
 
 `install` and `hook` are deliberately **CLI-only** so an agent cannot install packs or execute
@@ -148,7 +148,7 @@ vault/
 | Seeds/syntheses never close L0; promotion is computed from `protocol.from` (seed file untouched) | model, `hit` |
 | Volatile expires by `recheck` (or `due` for commitments); env-bound needs `env`; invariant needs `basis` (or `src` for observed); cards may set `allow_invariant: false` | `check` |
 | Shadowing (same id, higher version) and `supersedes:` revision are computed at index time — files are never edited | indexer |
-| `staging/` is never indexed; `put` validates before writing (no invalid files created) and auto-accepts non-private `seed`/`observed`/CRM atoms while staging `verified` and personal (`decision`/`value`/`commitment`/`scope: private`) records; `accept` requires `status: done`, decisive verdict, evidence, and `confirm_verified` for `verified`, plus `confirm_personal` for personal records; `indexer` rejects/evicts any invalid file bypassing `sb` | `put`, `check`, `accept`, indexer |
+| `staging/` is never indexed; `put` emits sparse envelopes (omits defaults and `title == H1`), requires a domain card (except `inbox`), validates local `src`, checks broken refs and monotonic `local`/`scope` propagation over `from`, and routes non-private `seed`/`observed`/CRM atoms straight to `memory/` while staging `verified` and personal records; `accept` requires `status: done`, decisive verdict, evidence, and `confirm_verified` for `verified`, plus `confirm_personal` for personal records; `--verify-urls` checks external URLs with Wayback Machine fallback; `indexer` rejects/evicts any invalid file bypassing `sb` | `put`, `check`, `accept`, `audit`, indexer |
 | Registry/dashboard projections (`atom: false`) are never indexed | indexer |
 | Malformed frontmatter or config is a hard error, never a silent drop | strict parser, `check` |
 
@@ -168,7 +168,7 @@ vault/
 | `templates/` | Sparse fill-in templates: protocol, micro-note, domain card, method registry. |
 | `plugins/` | Example plugins: domain cards (`experiment-engine`, `sanctions-fact-check`, `school-platforms`). Cards are configuration, indexed separately, never memory hits. |
 | `examples/` | Illustrative v0.4.0 atoms: protocol, clone, micro/synthesis, decision, commitment, event, contact. Not indexed unless `--include examples`. |
-| `rust/` | Pure-Rust reference runtime: one `sb` binary (`init · capture · put · promote · accept · index · search · show · neighbors · hit · run · registry · audit · check · doctor · serve · mcp-config · distill · install · hook · gen-docs`) + library crate (`rusqlite`, `serde`, `regex`, `sha2`, `ureq`). |
+| `rust/` | Pure-Rust reference runtime: one `sb` binary (`init · capture · put · promote · accept · index · search · show · neighbors · impact · hit · run · registry · audit · check · doctor · serve · mcp-config · distill · install · hook · gen-docs`) + library crate (`rusqlite`, `serde`, `regex`, `sha2`, `ureq`). |
 | `rust/tests/` | Gate suite (92 tests: CLI flows, search gates, hostile pack, golden retrieval), fixture vault, and golden set. |
 
 ## Status / roadmap

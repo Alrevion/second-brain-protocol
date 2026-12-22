@@ -41,7 +41,7 @@ type HashMap = std::collections::HashMap<String, Vec<String>>;
 
 /// Flags that take no value (argparse store_true equivalents). Every other
 /// `--name` consumes the next token as its value (or `--name=value` inline).
-const BOOL_FLAGS: [&str; 12] = [
+const BOOL_FLAGS: [&str; 13] = [
     "embed",
     "history",
     "local",
@@ -54,13 +54,14 @@ const BOOL_FLAGS: [&str; 12] = [
     "stage-only",
     "verified",
     "unverified",
+    "verify-urls",
 ];
 
 fn parse_args<I: Iterator<Item = String>>(mut it: I) -> (String, Args) {
     let cmd = it.next().unwrap_or_else(|| {
         eprintln!(
             "usage: sb <command> [args]\ncommands: init capture put promote accept index search \
-                   show neighbors hit run registry audit check doctor serve mcp-config distill \
+                   show neighbors impact hit run registry audit check doctor serve mcp-config distill \
                    install hook gen-docs"
         );
         exit(2);
@@ -127,7 +128,7 @@ fn main() {
     } else {
         eprintln!(
             "usage: sb <command> [args]\ncommands: init capture put promote accept index search show \
-             neighbors hit run registry audit check doctor serve mcp-config distill install hook \
+             neighbors impact hit run registry audit check doctor serve mcp-config distill install hook \
              gen-docs"
         );
         exit(2);
@@ -165,7 +166,12 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             };
             let input: Value = serde_json::from_str(&raw)
                 .unwrap_or_else(|e| fail(&format!("invalid JSON: {}", e)));
-            match ops::cmd_put(&vault, &input, args.flag("stage-only")) {
+            match ops::cmd_put(
+                &vault,
+                &input,
+                args.flag("stage-only"),
+                args.flag("verify-urls"),
+            ) {
                 Ok(text) => println!("{}", text),
                 Err(e) => fail(&e),
             }
@@ -191,7 +197,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         }
         "accept" => {
             if args.positional.is_empty() {
-                fail("usage: sb accept <staged-ref> [VAULT] [--domain D] [--confirm-verified] [--confirm-personal]");
+                fail("usage: sb accept <staged-ref> [VAULT] [--domain D] [--confirm-verified] [--confirm-personal] [--verify-urls]");
             }
             let vault = PathBuf::from(args.pos(1));
             match ops::cmd_accept(
@@ -200,6 +206,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 args.value("domain").as_deref(),
                 args.flag("confirm-verified"),
                 args.flag("confirm-personal"),
+                args.flag("verify-urls"),
             ) {
                 Ok(text) => println!("{}", text),
                 Err(e) => fail(&e),
@@ -312,6 +319,23 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 Err(e) => fail(&e),
             }
         }
+        "impact" => {
+            if args.positional.is_empty() {
+                fail("usage: sb impact <ref> [VAULT] [--depth N] [--scope S] [--local]");
+            }
+            let vault = PathBuf::from(args.pos(1));
+            let scope = args
+                .value("scope")
+                .unwrap_or_else(|| config::load(&vault).scope);
+            let depth = args
+                .value("depth")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(3);
+            match search::impact(&vault, &args.pos(0), depth, &scope, args.flag("local")) {
+                Ok(text) => println!("{}", text),
+                Err(e) => fail(&e),
+            }
+        }
         "hit" => {
             let vault = PathBuf::from(args.pos(1));
             let scope = args
@@ -363,7 +387,10 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 .value("stale-days")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(cfg.stale_days);
-            print!("{}", audit::cmd_audit(&root, stale));
+            print!(
+                "{}",
+                audit::cmd_audit(&root, stale, args.flag("verify-urls"))
+            );
         }
         "check" => {
             let (text, code) = check::cmd_check(&root_of(&args));

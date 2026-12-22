@@ -680,6 +680,44 @@ fn check_domains(atoms: &[Value], reg: &model::Registry, state: &mut GateState) 
     }
 }
 
+fn check_lineage_properties(atoms: &[Value], state: &mut GateState) {
+    let mut by_key: HashMap<String, &Value> = HashMap::new();
+    for atom in atoms {
+        let rel = model::get_string(atom, "_rel");
+        if rel.starts_with("staging/") {
+            continue;
+        }
+        let id = model::get_string(atom, "id");
+        if !id.is_empty() {
+            by_key.insert(id, atom);
+        }
+        by_key.insert(rel.trim_end_matches(".md").to_string(), atom);
+        by_key.insert(rel, atom);
+    }
+    for atom in atoms {
+        let rel = model::get_string(atom, "_rel");
+        let self_id = model::get_string(atom, "id");
+        let mut errs = Vec::new();
+        for parent_ref in as_list(atom.get("from")) {
+            let key = parent_ref.trim().trim_end_matches(".md");
+            let Some(parent) = by_key.get(parent_ref.trim()).or_else(|| by_key.get(key)) else {
+                continue;
+            };
+            if model::get_string(parent, "id") == self_id {
+                continue;
+            }
+            errs.extend(crate::verify::check_scope_local_propagation(
+                atom,
+                parent,
+                parent_ref.trim(),
+            ));
+        }
+        if !errs.is_empty() {
+            state.fail(&rel, &errs);
+        }
+    }
+}
+
 /// Returns (output, exit_code).
 pub fn cmd_check(root: &Path) -> (String, i32) {
     let mut state = GateState {
@@ -704,6 +742,7 @@ pub fn cmd_check(root: &Path) -> (String, i32) {
     check_stale_index(root, &mut state, &atoms);
     check_identities(&atoms, &mut state);
     check_domains(&atoms, &reg, &mut state);
+    check_lineage_properties(&atoms, &mut state);
     state.line(&format!(
         "\ncheck done: {} error(s), {} warning(s)",
         state.errors, state.warnings

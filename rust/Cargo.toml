@@ -1,6 +1,6 @@
 [package]
 name = "sb"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 description = "SB — Second Brain reference runtime: envelope model, indexer, hybrid retrieval, loop gates, MCP server"
 license = "MIT"

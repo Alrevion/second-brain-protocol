@@ -679,6 +679,162 @@ pub fn neighbors(
     Ok(lines.join("\n"))
 }
 
+/// SpannerCG-style reverse dependency / blast-radius view over incoming
+/// `links(src, dst, kind)` edges: shows which atoms depend on `reference`
+/// (and which verified protocols need re-validation if it changes or expires).
+pub fn impact(
+    root: &Path,
+    reference: &str,
+    max_depth: usize,
+    scope: &str,
+    session_local: bool,
+) -> Result<String, String> {
+    let conn = open_index(root);
+    let session = session_scope(scope)?;
+    let depth = max_depth.clamp(1, 5);
+    let Some(start_path) = resolve(&conn, reference) else {
+        return Err(format!("no atom matching '{}' — run `sb index`", reference));
+    };
+    let start_meta_json: String = conn
+        .query_row(
+            "SELECT meta FROM documents WHERE path=?1",
+            params![start_path],
+            |r| r.get(0),
+        )
+        .map_err(|_| format!("no atom matching '{}' — run `sb index`", reference))?;
+    let start_atom: Value = serde_json::from_str(&start_meta_json).unwrap_or(json!({}));
+    if model::truthy(start_atom.get("local")) && !session_local {
+        return Err(format!(
+            "atom '{}' is local-only — run in a local session",
+            reference
+        ));
+    }
+    if !scope_allows(
+        model::get_str(&start_atom, "scope").unwrap_or("work"),
+        &session,
+    ) {
+        return Err(format!(
+            "atom '{}' is outside this session's scope",
+            reference
+        ));
+    }
+    let start_id = model::get_string(&start_atom, "id");
+    let edges: Vec<(String, String, String)> =
+        match conn.prepare("SELECT src, dst, kind FROM links") {
+            Ok(mut stmt) => stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })
+                .map(|it| it.filter_map(Result::ok).collect())
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+    let load_doc = |p: &str| -> Option<(Value, String)> {
+        conn.query_row(
+            "SELECT meta, title FROM documents WHERE path=?1",
+            params![p],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+        .map(|(mj, title)| (serde_json::from_str(&mj).unwrap_or(json!({})), title))
+    };
+
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(start_path.clone());
+    let mut frontier = std::collections::VecDeque::new();
+    frontier.push_back((start_path.clone(), 0usize));
+    let mut seen_entries = std::collections::HashSet::new();
+    let mut found: Vec<(usize, String, Value, String)> = Vec::new();
+    let mut superseded_by: Vec<String> = Vec::new();
+
+    while let Some((cur, hop)) = frontier.pop_front() {
+        if hop >= depth {
+            continue;
+        }
+        let next_hop = hop + 1;
+        for (src, dst, kind) in &edges {
+            if dst != &cur || src == &start_path {
+                continue;
+            }
+            let Some((atom, title)) = load_doc(src) else {
+                continue;
+            };
+            if (model::truthy(atom.get("local")) && !session_local)
+                || !scope_allows(model::get_str(&atom, "scope").unwrap_or("work"), &session)
+            {
+                continue;
+            }
+            if hop == 0 && kind == "supersedes" {
+                let sid = model::get_string(&atom, "id");
+                if !superseded_by.contains(&sid) {
+                    superseded_by.push(sid);
+                }
+            }
+            if seen_entries.insert((src.clone(), kind.clone())) {
+                found.push((next_hop, kind.clone(), atom, title));
+            }
+            if visited.insert(src.clone()) {
+                frontier.push_back((src.clone(), next_hop));
+            }
+        }
+    }
+
+    if found.is_empty() {
+        return Ok(format!(
+            "no downstream atoms depend on {} (depth={})",
+            start_id, depth
+        ));
+    }
+    let or_dash = |atom: &Value, key: &str| {
+        let v = model::get_string(atom, key);
+        if v.is_empty() {
+            "-".to_string()
+        } else {
+            v
+        }
+    };
+    let n_ver = found
+        .iter()
+        .filter(|(_, _, atom, _)| model::get_string(atom, "cls") == "verified")
+        .count();
+    let mut lines = vec![format!(
+        "impact of {} (depth={}, {} dependent(s): {} verified, {} unverified):",
+        start_id,
+        depth,
+        found.len(),
+        n_ver,
+        found.len() - n_ver
+    )];
+    if !superseded_by.is_empty() {
+        lines.push(format!("  superseded by: {}", superseded_by.join(", ")));
+    }
+    for (hop, kind, atom, title) in &found {
+        let cls = or_dash(atom, "cls");
+        let marker = if cls == "verified" && matches!(kind.as_str(), "from" | "wiki") {
+            " ! re-validate"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "  h{} [{}] {} | {} | {} | {} | {} | {}{}",
+            hop,
+            kind,
+            or_dash(atom, "id"),
+            cls,
+            or_dash(atom, "stability"),
+            or_dash(atom, "status"),
+            or_dash(atom, "verdict"),
+            title,
+            marker
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 pub fn show(
     root: &Path,
     reference: &str,

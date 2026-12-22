@@ -6,7 +6,7 @@ use crate::store::{open_index, open_state};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub fn cmd_audit(root: &Path, stale_days: i64) -> String {
+pub fn cmd_audit(root: &Path, stale_days: i64, verify_urls: bool) -> String {
     let today = crate::util::today_iso();
     let mut out = format!("== audit {} ==\n", today);
 
@@ -15,6 +15,7 @@ pub fn cmd_audit(root: &Path, stale_days: i64) -> String {
     let mut shadowed: i64 = 0;
     let mut seeds: Vec<(i64, String)> = Vec::new();
     let mut domains: std::collections::BTreeSet<String> = Default::default();
+    let mut ext_urls: Vec<String> = Vec::new();
     if index_path.exists() {
         let conn = open_index(root);
         shadowed = conn
@@ -71,6 +72,9 @@ pub fn cmd_audit(root: &Path, stale_days: i64) -> String {
             let domain = model::get_string(&meta, "domain");
             if !domain.is_empty() {
                 domains.insert(domain);
+            }
+            if verify_urls {
+                ext_urls.extend(crate::verify::extract_urls(&as_list(meta.get("src"))));
             }
         }
     } else {
@@ -203,5 +207,17 @@ pub fn cmd_audit(root: &Path, stale_days: i64) -> String {
         "  registry hash: {}\n",
         reg.hash.chars().take(12).collect::<String>()
     ));
+    if verify_urls {
+        ext_urls.sort();
+        ext_urls.dedup();
+        out.push_str("\n-- external src links --\n");
+        if ext_urls.is_empty() {
+            out.push_str("  none\n");
+        } else {
+            for st in crate::verify::check_urls(&ext_urls, 8) {
+                out.push_str(&format!("  {}\n", crate::verify::format_url_status(&st)));
+            }
+        }
+    }
     out
 }

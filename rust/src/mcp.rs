@@ -100,7 +100,8 @@ fn tools() -> Value {
                 "producer": {"type": "string"},
                 "date": {"type": "string", "description": "YYYY-MM-DD"},
                 "name": {"type": "string"},
-                "stage_only": {"type": "boolean", "description": "force staging even for auto-accepted classes"}
+                "stage_only": {"type": "boolean", "description": "force staging even for auto-accepted classes"},
+                "verify_urls": {"type": "boolean", "description": "check external src URLs live with Wayback Machine fallback on 404/410/network failure"}
             },
             "required": ["type", "domain"]
         })),
@@ -121,8 +122,11 @@ fn tools() -> Value {
             "properties": {"domain": {"type": "string"}},
             "required": ["domain"]
         })),
-        ("audit", "Double-loop metrics: validity queue, staging backlog, over-runs", json!({
-            "type": "object", "properties": {}
+        ("audit", "Double-loop metrics: validity queue, staging backlog, over-runs, optional external URL check", json!({
+            "type": "object",
+            "properties": {
+                "verify_urls": {"type": "boolean", "description": "check external src URLs live with Wayback Machine fallback"}
+            }
         })),
         ("check", "Write-back gate over the whole vault (isError on failures)", json!({
             "type": "object", "properties": {}
@@ -154,7 +158,18 @@ fn tools() -> Value {
                 "ref": {"type": "string", "description": "staged filename, stem, or staging/... path"},
                 "domain": {"type": "string", "description": "optional target domain override"},
                 "confirm_verified": {"type": "boolean", "description": "required when cls=verified after human review"},
-                "confirm_personal": {"type": "boolean", "description": "required when type is decision/value/commitment or scope=private after owner confirmation"}
+                "confirm_personal": {"type": "boolean", "description": "required when type is decision/value/commitment or scope=private after owner confirmation"},
+                "verify_urls": {"type": "boolean", "description": "check external src URLs live with Wayback Machine fallback"}
+            },
+            "required": ["ref"]
+        })),
+        ("impact", "SpannerCG-style reverse dependency / blast-radius view over incoming links (who depends on this atom and needs re-validation if it changes)", json!({
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string"},
+                "depth": {"type": "integer", "description": "hop depth 1..=5 (default 3)"},
+                "scope": {"type": "string"},
+                "local": {"type": "boolean"}
             },
             "required": ["ref"]
         })),
@@ -334,7 +349,11 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
                 .get("stage_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            crate::ops::cmd_put(root, &Value::Object(args.clone()), stage_only)
+            let verify_urls = args
+                .get("verify_urls")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            crate::ops::cmd_put(root, &Value::Object(args.clone()), stage_only, verify_urls)
         }
         "promote" => crate::ops::cmd_promote(
             root,
@@ -354,6 +373,9 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             args.get("stale_days")
                 .and_then(Value::as_i64)
                 .unwrap_or(cfg.stale_days),
+            args.get("verify_urls")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         )),
         "check" => {
             let (text, code) = check::cmd_check(root);
@@ -401,6 +423,16 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             args.get("confirm_personal")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            args.get("verify_urls")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
+        "impact" => search::impact(
+            root,
+            &s("ref"),
+            args.get("depth").and_then(Value::as_u64).unwrap_or(3) as usize,
+            &default_scope(),
+            args.get("local").and_then(Value::as_bool).unwrap_or(false),
         ),
         "neighbors" => search::neighbors(
             root,

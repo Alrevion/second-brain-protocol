@@ -4,6 +4,39 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-22
+
+Domain-level `env_required` contracts, sparse canonical writes, provenance verification with Wayback
+Machine fallback, static type-property propagation, and reverse dependency (`impact`) analysis.
+
+### Added
+- `rust/src/verify.rs`:
+  - Offline local `src` verification (checks existence and blocks `..`/symlink escapes in `put` and
+    `accept`).
+  - Optional external URL liveness check (`--verify-urls` on `put`, `accept`, `audit`;
+    `verify_urls: true` in MCP) with automatic **Wayback Machine** Availability API lookup
+    (`SB_WAYBACK_API` overridable) on `404`/`410`/network failure; `403`/`429` are honestly flagged
+    as `blocked` (never bypassed).
+  - Monotonic **type-property propagation** over `from` lineage (inspired by static type
+    properties, `arXiv:2106.08470`): blocks deriving non-`local` atoms from `local: true` sources
+    and blocks weakening `scope: private` or `scope: client:<id>` to broader scopes (checked in
+    `put`, `accept`, and `check`).
+  - Shared `[[wiki-link]]` extraction and structured graph reference checks (`from`, `links`,
+    `supersedes` must resolve in `memory/` or `staging/`; unresolved body `[[wiki-links]]` warn).
+- Domain-card `env_required: [...]` contract: `model::validate` rejects `env-bound` atoms missing
+  any key required by their domain card (without hardcoding domain keys in core).
+- `sb impact <ref>` (CLI + 17th MCP tool `impact`, inspired by SpannerCG): reverse BFS over
+  incoming `links(src, dst, kind)` showing dependent atoms in compact one-line summaries, marking
+  `verified` protocols that need re-validation when an upstream atom changes or expires.
+
+### Changed
+- `sb put` now emits sparse envelopes (omits `title` when equal to the first H1, `scope: work`,
+  `local: false`, and type-default `status`/`cls`/`stability`) and prints a graph isolation hint
+  when an atom has no links.
+- `model::validate` warns when frontmatter `title` duplicates H1.
+- `sb put` and `sb accept` require an existing domain card (`card.md`) for every domain except
+  `inbox`.
+
 ## [0.4.1] - 2026-12-22
 
 Hardened write-back, confirmation routing, and index-boundary validation.

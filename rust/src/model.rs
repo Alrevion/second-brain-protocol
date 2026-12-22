@@ -348,6 +348,20 @@ pub fn card_problems(card: &Value) -> Vec<String> {
             problems.push("card allow_invariant must be a boolean".into());
         }
     }
+    if let Some(er) = card.get("env_required") {
+        if !er.is_null() {
+            let ok = er
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .all(|item| item.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
+                })
+                .unwrap_or(false);
+            if !ok {
+                problems.push("card env_required must be a list of non-empty key names".into());
+            }
+        }
+    }
     if let Some(sources) = card.get("trusted_sources").and_then(Value::as_array) {
         for source in sources {
             let ok = source.is_object()
@@ -401,10 +415,16 @@ pub fn expand(rel: &str, meta: &Value, reg: &Registry, body: &str) -> Value {
             }
         }
     }
-    let h1 = h1_re().captures(body);
+    let h1_text = h1_re()
+        .captures(body)
+        .map(|c| c.get(1).unwrap().as_str().trim().to_string());
+    let title_dups_h1 = match (get_str(meta, "title"), h1_text.as_deref()) {
+        (Some(mt), Some(ht)) => mt.trim() == ht,
+        _ => false,
+    };
     let title = get_str(meta, "title")
         .map(|s| s.to_string())
-        .or_else(|| h1.map(|c| c.get(1).unwrap().as_str().trim().to_string()))
+        .or(h1_text)
         .unwrap_or_else(|| stem.clone());
     let mutability = get_str(&entry, "mutability").map(|s| s.to_string());
     let cls = get_str(meta, "cls")
@@ -446,6 +466,7 @@ pub fn expand(rel: &str, meta: &Value, reg: &Registry, body: &str) -> Value {
         obj.insert("scope".into(), Value::String(scope));
         obj.insert("local".into(), Value::Bool(local));
         obj.insert("_rel".into(), Value::String(rel.to_string()));
+        obj.insert("_title_dups_h1".into(), Value::Bool(title_dups_h1));
         obj.insert(
             "_card".into(),
             card.as_ref()
@@ -506,6 +527,11 @@ pub fn validate(atom: &Value, reg: &Registry) -> (Vec<String>, Vec<String>) {
     let id = get_string(atom, "id");
     if !id_re().is_match(&id) {
         errors.push(format!("bad id '{}' (filename stem, lowercase)", id));
+    }
+    if truthy(atom.get("_title_dups_h1")) {
+        warnings.push(
+            "frontmatter 'title' duplicates H1 — omit 'title' to keep envelopes sparse".into(),
+        );
     }
     let is_atom = entry.get("atom").map(|v| truthy(Some(v))).unwrap_or(true);
     if is_atom {
@@ -575,13 +601,31 @@ pub fn validate(atom: &Value, reg: &Registry) -> (Vec<String>, Vec<String>) {
             }
         }
         if stability == "env-bound" {
-            let env_ok = atom
-                .get("env")
-                .and_then(Value::as_object)
-                .map(|o| !o.is_empty())
-                .unwrap_or(false);
+            let env_obj = atom.get("env").and_then(Value::as_object);
+            let env_ok = env_obj.map(|o| !o.is_empty()).unwrap_or(false);
             if !env_ok {
                 errors.push("env-bound requires 'env' (object of fingerprint keys)".into());
+            } else if let Some(env_map) = env_obj {
+                let domain = get_string(atom, "domain");
+                if let Some(card) = reg.card_by_domain.get(&domain) {
+                    for req_key in as_list(card.get("env_required")) {
+                        let req_key = req_key.trim().to_string();
+                        if req_key.is_empty() {
+                            continue;
+                        }
+                        let present = env_map
+                            .get(&req_key)
+                            .map(|v| !v.is_null() && !yaml_str(v).trim().is_empty())
+                            .unwrap_or(false);
+                        if !present {
+                            errors.push(format!(
+                                "domain card '{}' requires env key '{}' for env-bound atoms",
+                                get_string(card, "name"),
+                                req_key
+                            ));
+                        }
+                    }
+                }
             }
         }
         if stability == "invariant" && get_string(atom, "cls") != "observed" {

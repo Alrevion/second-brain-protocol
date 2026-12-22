@@ -6,6 +6,7 @@ default_depth: L2
 stability_default: env-bound
 recheck_days: null
 allow_invariant: true
+env_required: [problem, engine, commit]
 applies_to: [experiment-engine, engine, optimization, solver, benchmark, heuristic]
 trusted_sources:
   - {id: own-run-logs, rank: 1, url: null}
