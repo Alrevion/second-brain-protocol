@@ -9,21 +9,14 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-unix-win:
     name: Build ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            bin: sb
-            asset: sb-aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            bin: sb
-            asset: sb-x86_64-apple-darwin
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bin: sb
@@ -58,9 +51,71 @@ jobs:
           name: ${{ matrix.asset }}
           path: dist/${{ matrix.asset }}
 
+  build-macos:
+    name: Build macOS (arm64 + x86_64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: release-macos-dual
+
+      - name: Build macOS arm64 & x86_64 binaries
+        run: |
+          cargo build --release --manifest-path rust/Cargo.toml --target aarch64-apple-darwin
+          cargo build --release --manifest-path rust/Cargo.toml --target x86_64-apple-darwin
+
+      - name: Stage assets
+        run: |
+          mkdir -p dist
+          cp rust/target/aarch64-apple-darwin/release/sb dist/sb-aarch64-apple-darwin
+          cp rust/target/x86_64-apple-darwin/release/sb dist/sb-x86_64-apple-darwin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sb-macos
+          path: dist/sb-*
+
+  packs:
+    name: Package downloadable plugin packs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build sb-pack-*.tar.gz archives
+        run: |
+          mkdir -p dist
+          for dir in plugins/domains/*; do
+            [ -d "$dir" ] || continue
+            name=$(basename "$dir")
+            version=$(jq -r '.version' "$dir/plugin.json")
+            stage="tmp-pack-$name"
+            rm -rf "$stage"
+            mkdir -p "$stage/plugins/domains"
+            cp -r "$dir" "$stage/plugins/domains/$name"
+            jq -n --arg pack "$name" --arg ver "$version" \
+              '{pack: $pack, version: $ver, installs: [("plugins/domains/" + $pack)]}' \
+              > "$stage/pack.json"
+            tar -czf "dist/sb-pack-$name.tar.gz" -C "$stage" .
+            rm -rf "$stage"
+          done
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sb-packs
+          path: dist/sb-pack-*.tar.gz
+
   publish:
     name: Checksums & GitHub Release
-    needs: build
+    needs: [build-unix-win, build-macos, packs]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

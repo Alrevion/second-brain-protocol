@@ -1,6 +1,12 @@
 # SB — Second Brain Protocol TODO
 
-Updated: 2026-12-22 · Current release: `v0.4.4`
+Updated: 2026-12-22 · Current release: `v0.4.5`
+
+## Done in `v0.4.5` — Remote Pack Downloads, Release Fix & Noncommercial License
+
+- [x] `sb install` supports local dirs, HTTPS `.tar.gz`/`.tgz` (`--sha256` + sibling `SHA256SUMS.txt` on GitHub Releases), and `github:<owner>/<repo>[@<ref>][#<subpath>]` with pure-Rust `flate2` + `tar` and strict traversal/symlink/bomb guards (`rust/tests/pack_remote.rs`).
+- [x] Fixed `.github/workflows/release.yml` (`macos-15` dual-target build for `aarch64` + `x86_64`, `timeout-minutes: 30`) and added `packs` job publishing `sb-pack-*.tar.gz` archives + `SHA256SUMS.txt`.
+- [x] Switched license to **PolyForm Noncommercial License 1.0.0** (`Copyright (c) 2026 Alrevion`) + `COMMERCIAL-LICENSE.md` (`team@alrevion.com`).
 
 ## Done in `v0.4.4` — Auto-Update & Release Binaries
 

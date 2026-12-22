@@ -90,7 +90,7 @@ An executing plugin must also declare `permissions` and `license`; an intake mus
                    "paths": ["raw/email", "staging/"] },
   "emits": ["observed", "commitment"],
   "extraction": "local",
-  "license": "MIT"
+  "license": "PolyForm-Noncommercial-1.0.0"
 }
 ```
 

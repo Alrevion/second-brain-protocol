@@ -4,6 +4,32 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.5] - 2026-12-22
+
+Remote plugin/pack downloads (SHA-256 verified, traversal-safe), fixed macOS release builds, and
+PolyForm Noncommercial 1.0.0 licensing.
+
+### Added
+- `rust/src/pack.rs`: `sb install` now supports local directories, HTTPS `.tar.gz`/`.tgz` archives
+  (`--sha256 <hex>` + automatic sibling `SHA256SUMS.txt` check on GitHub Releases), and
+  `github:<owner>/<repo>[@<ref>][#<subpath>]` using pure-Rust `flate2` (`miniz_oxide`) + `tar`.
+  Strictly rejects symlinks, hardlinks, device nodes, absolute paths, `..` traversal, and tar
+  bombs before copying into the vault (fail-closed).
+- `COMMERCIAL-LICENSE.md`: commercial licensing terms and contact (`team@alrevion.com`,
+  https://alrevion.com) for **Alrevion**.
+- `.github/workflows/release.yml`: added `packs` job publishing downloadable
+  `sb-pack-*.tar.gz` archives alongside binaries and `SHA256SUMS.txt`.
+- `rust/tests/pack_remote.rs`: mock-HTTP tests covering remote install, SHA-256 match/mismatch,
+  traversal refusal, symlink refusal, and insecure `http://` refusal.
+
+### Changed
+- License switched from MIT to **PolyForm Noncommercial License 1.0.0** (`Copyright (c) 2026
+  Alrevion`) in `LICENSE`, `rust/Cargo.toml`, `README.md`, and `docs/PLUGIN-SPEC.md` example.
+  Previously published releases (`v0.4.0`–`v0.4.2`) remain under their attached MIT License.
+- `.github/workflows/release.yml`: consolidated macOS release builds onto `macos-15`
+  (building both `aarch64-apple-darwin` and `x86_64-apple-darwin`) with `timeout-minutes: 30` to
+  eliminate the `macos-latest` runner acquisition cancellation that blocked `v0.4.4`.
+
 ## [0.4.4] - 2026-12-22
 
 Pure-Rust self-update with SHA-256 verification and cross-platform GitHub Release binaries.

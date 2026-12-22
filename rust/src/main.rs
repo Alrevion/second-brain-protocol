@@ -45,7 +45,8 @@ type HashMap = std::collections::HashMap<String, Vec<String>>;
 /// loudly instead of silently shifting positional arguments.
 fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     match cmd {
-        "init" | "check" | "doctor" | "serve" | "mcp-config" | "install" => Some((&[], &["root"])),
+        "init" | "check" | "doctor" | "serve" | "mcp-config" => Some((&[], &["root"])),
+        "install" => Some((&[], &["sha256", "root"])),
         "capture" => Some((&[], &["domain", "root"])),
         "put" => Some((&["stage-only", "verify-urls"], &["json", "file", "root"])),
         "promote" => Some((&[], &["domain", "depth", "root"])),
@@ -477,8 +478,9 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
         }
         "install" => {
-            let src = PathBuf::from(&args.pos(0));
-            match pack::cmd_install(&src, &vault_at(&args, 1)) {
+            let src = args.pos(0);
+            let sha = args.value("sha256");
+            match pack::cmd_install_source(&src, &vault_at(&args, 1), sha.as_deref()) {
                 Ok(text) => {
                     println!("{}", text);
                 }

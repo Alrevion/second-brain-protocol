@@ -14,10 +14,10 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.4.4" src="https://img.shields.io/badge/version-0.4.4-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Version 0.4.5" src="https://img.shields.io/badge/version-0.4.5-F59E0B?style=flat-square&labelColor=18181B">
   <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
   <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
-  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-A1A1AA?style=flat-square&labelColor=18181B"></a>
+  <a href="LICENSE"><img alt="License PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm--NC--1.0.0-A1A1AA?style=flat-square&labelColor=18181B"></a>
 </p>
 
 ---
@@ -87,6 +87,23 @@ Agents get **17 gated tools**:
 
 `install` and `hook` are deliberately **CLI-only** so an agent cannot install packs or execute
 binaries over MCP.
+
+### Download & install plugins / packs
+
+Install from a local directory, a GitHub repo (`github:<owner>/<repo>[@<ref>][#<subpath>]`), or an
+HTTPS `.tar.gz` release archive (with automatic `SHA256SUMS.txt` check on GitHub Releases or
+explicit `--sha256 <hex>`):
+
+```bash
+sb install ./packs/my-pack
+sb install github:owner/sb-pack-example@v0.1.0
+sb install https://github.com/Alrevion/second-brain-protocol/releases/latest/download/sb-pack-experiment-engine.tar.gz
+sb install https://example.com/pack.tar.gz --sha256 <64-hex-digest>
+```
+
+Archives are extracted to a temp directory, checked against symlinks, hardlinks, path traversal, and
+size/entry limits, and validated against `schemas/plugin.schema.json` + the vault registry before
+anything is copied (fail-closed; never auto-executed).
 
 ### Working in this repo
 
@@ -182,11 +199,14 @@ vault/
 
 - **M0** — methodology, specs, schemas, templates, reference CLI implementing all gates, gate + golden tests, docs-sync generator. ✅
 - **M1** — MCP server (`sb serve` + `mcp-config`), sandboxed `sb hook` (native executables, hard timeout, TLS, env scrub), `sb doctor`, `ask` facade, `sb.yaml` / `.sb/config.yaml`, semver `core` checks, typed links + `neighbors`, gated `accept`. ✅
-- **M2** — local distiller presets (`sb distill` deterministic trajectory extraction into `staging/`), local pack install (`sb install`). ✅
+- **M2** — local and remote pack install (`sb install` from dir / `github:` / HTTPS `.tar.gz` with SHA-256 + traversal/symlink checks), local distiller presets (`sb distill`). ✅
 - **M3** — hosted plugin registry (share domain cards, connectors, and packs). Planned.
 - Deferred by design (`docs/MANIFESTO.md` §15): `sb sleep`, `sb agenda`, `mounts:`, procedural loop, channel auth, duplicate-merge UI.
 
 ## Contributing & License
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
-Licensed under the **MIT License** — see [LICENSE](LICENSE).
+Licensed under the **PolyForm Noncommercial License 1.0.0** (`Copyright (c) 2026 Alrevion`) — see
+[LICENSE](LICENSE). Commercial use requires a separate paid commercial license from Alrevion —
+see [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) (`team@alrevion.com`). Prior releases
+(`v0.4.0`–`v0.4.2`) remain under the MIT License attached to them.
