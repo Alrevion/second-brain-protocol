@@ -1,4 +1,4 @@
-# SB — Second Brain Protocol TODO
+# SBP — Second Brain Protocol TODO
 
 Updated: 2026-12-22 · Current release: `v0.4.6`
 

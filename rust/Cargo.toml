@@ -2,7 +2,7 @@
 name = "sb"
 version = "0.4.6"
 edition = "2021"
-description = "SB — Second Brain reference runtime: envelope model, indexer, hybrid retrieval, loop gates, MCP server"
+description = "SBP — Second Brain Protocol reference runtime (CLI: sb): envelope model, indexer, hybrid retrieval, loop gates, MCP server"
 license = "PolyForm-Noncommercial-1.0.0"
 readme = "../README.md"
 repository = "https://github.com/Alrevion/second-brain-protocol"

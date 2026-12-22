@@ -1,6 +1,6 @@
-# Contributing to SB
+# Contributing to SBP (Second Brain Protocol)
 
-Thank you for helping improve the Second Brain Protocol.
+Thank you for helping improve **SBP — Second Brain Protocol** (CLI: `sb`).
 
 ## Local checks
 

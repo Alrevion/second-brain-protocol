@@ -2,15 +2,15 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-    <img alt="SB — Second Brain" src="docs/assets/logo-dark.svg" width="96" height="96">
+    <img alt="SBP — Second Brain Protocol" src="docs/assets/logo-dark.svg" width="96" height="96">
   </picture>
 </p>
 
-<h1 align="center">SB — Second Brain Protocol</h1>
+<h1 align="center">SBP — Second Brain Protocol</h1>
 
 <p align="center">
   <strong>Reusable, auditable experimental memory for AI agents.</strong><br>
-  One pure-Rust binary · MCP server · Markdown + Git · FTS5 + vector RRF · strict epistemic gates.
+  One pure-Rust binary (<code>sb</code>) · MCP server · Markdown + Git · FTS5 + vector RRF · strict epistemic gates.
 </p>
 
 <p align="center">

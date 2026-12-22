@@ -1,6 +1,6 @@
 # Commercial Licensing
 
-**Second Brain Protocol (`sb`)** and the official plugins in this repository are licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`Copyright (c) 2026 Alrevion`).
+**SBP — Second Brain Protocol (CLI: `sb`)** and the official plugins in this repository are licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`Copyright (c) 2026 Alrevion`).
 
 ## What is allowed without a paid license
 - Personal use, study, research, experimentation, and hobby projects without commercial intent.
