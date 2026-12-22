@@ -394,6 +394,15 @@ pub fn cmd_install_source(
     root: &Path,
     explicit_sha256: Option<&str>,
 ) -> Result<String, String> {
+    cmd_install_source_with_registry(source, root, explicit_sha256, None)
+}
+
+pub fn cmd_install_source_with_registry(
+    source: &str,
+    root: &Path,
+    explicit_sha256: Option<&str>,
+    registry_filter: Option<&str>,
+) -> Result<String, String> {
     let trimmed = source.trim();
     if trimmed.is_empty() {
         return fail("missing pack source (directory, https://...tar.gz, or github:owner/repo[@ref][#subpath])");
@@ -468,14 +477,11 @@ pub fn cmd_install_source(
         return cmd_install(local_path, root);
     }
 
-    // Bare registry plugin ID (e.g. `sb install formula-verifier`)
-    let is_bare_id = trimmed
-        .chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        && !trimmed.starts_with('-')
-        && !trimmed.ends_with('-');
-    if is_bare_id {
-        let (url, reg_sha) = crate::plugins_reg::resolve_download(trimmed)?;
+    // Bare or namespaced registry plugin ID (e.g. `formula-verifier` or `owner/my-pack`)
+    if crate::plugins_reg::valid_plugin_id(trimmed) {
+        let cfg = crate::config::load(root);
+        let (reg_name, url, reg_sha) =
+            crate::plugins_reg::resolve_download_cfg(&cfg, trimmed, registry_filter)?;
         let sha_to_use = explicit_sha256.unwrap_or(&reg_sha);
         let bytes = download_bytes(&url, MAX_ARCHIVE_BYTES)?;
         let hash_note = verify_archive_hash(&url, &bytes, Some(sha_to_use))?;
@@ -484,7 +490,8 @@ pub fn cmd_install_source(
         let pack_dir = resolve_unpacked_root(&tmp.0, None)?;
         let mut out = cmd_install(&pack_dir, root)?;
         out = format!(
-            "registry: {}\ndownloaded: {}\n{}{}",
+            "registry: [{}] {}\ndownloaded: {}\n{}{}",
+            reg_name,
             trimmed,
             url,
             hash_note.map(|n| format!("{}\n", n)).unwrap_or_default(),
@@ -508,6 +515,10 @@ fn plugin_manifests_under(dir: &Path) -> Vec<PathBuf> {
     });
     out.sort();
     out
+}
+
+pub fn validate_pack_dir(src: &Path, reg: &model::Registry) -> Result<Value, String> {
+    validate_pack(src, reg)
 }
 
 fn validate_pack(src: &Path, reg: &model::Registry) -> Result<Value, String> {

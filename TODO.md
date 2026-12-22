@@ -1,6 +1,13 @@
 # SBP — Second Brain Protocol TODO
 
-Updated: 2026-12-22 · Current release: `v0.4.6`
+Updated: 2026-12-22 · Current release: `v0.4.7`
+
+## Done in `v0.4.7` — Hardened Plugin Ecosystem (`publish`, Namespaces, Multi-Registry, Discovery)
+
+- [x] `sb plugins publish` (dry-run default, archive SHA-256, secret/HTTPS guards, optional `--submit` via `gh` CLI).
+- [x] `<owner>/<id>` namespaces + anti-impersonation checks (bare IDs reserved for `verified: true` official entries in `Alrevion/sb-registry`).
+- [x] Multi-registry `registries:` in `sb.yaml` (`official` first unless `registries_replace: true`, `[registry]` labels, ambiguity refusal).
+- [x] Quarantined `topic:sbp-plugin` discovery (`discovered.json`, `--include-community`, control-char sanitized) + static web catalog (`https://alrevion.github.io/sb-registry/`).
 
 ## Done in `v0.4.6` — Built-in Plugin Search & Bugfixes
 

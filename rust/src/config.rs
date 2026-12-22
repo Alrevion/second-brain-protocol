@@ -17,6 +17,12 @@ use std::path::Path;
 const VALID_DEPTHS: [&str; 4] = ["L1", "L2", "L3", "L4"];
 
 #[derive(Debug, Clone)]
+pub struct RegistrySource {
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct Config {
     pub scope: String,
     pub stale_days: i64,
@@ -29,6 +35,8 @@ pub struct Config {
     pub allow_cloud_embed: bool,
     pub mcp_allow_confirm: bool,
     pub auto_update: String,
+    pub registries: Vec<RegistrySource>,
+    pub registries_replace: bool,
     pub loaded_files: Vec<String>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -48,6 +56,8 @@ impl Default for Config {
             allow_cloud_embed: true,
             mcp_allow_confirm: true,
             auto_update: "auto".into(),
+            registries: Vec::new(),
+            registries_replace: false,
             loaded_files: Vec::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
@@ -188,6 +198,71 @@ fn apply_layer(cfg: &mut Config, rel: &str, value: &Value) {
                     ));
                 }
             }
+            "registries_replace" => match val.as_bool() {
+                Some(b) => cfg.registries_replace = b,
+                None => cfg
+                    .errors
+                    .push(format!("{}: registries_replace must be a boolean", rel)),
+            },
+            "registries" => match val.as_array() {
+                Some(items) => {
+                    let allow_local = std::env::var("SB_ALLOW_LOCAL_HTTP")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
+                    let mut parsed = Vec::new();
+                    for (idx, item) in items.iter().enumerate() {
+                        let (name, url) = match item {
+                            Value::String(u) => (format!("reg-{}", idx + 1), u.trim().to_string()),
+                            Value::Object(m) => (
+                                m.get("name")
+                                    .map(model::json_str)
+                                    .unwrap_or_else(|| format!("reg-{}", idx + 1))
+                                    .trim()
+                                    .to_ascii_lowercase(),
+                                m.get("url")
+                                    .map(model::json_str)
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_string(),
+                            ),
+                            _ => {
+                                cfg.errors.push(format!(
+                                    "{}: registries[{}] must be an https URL string or {{name, url}} map",
+                                    rel, idx
+                                ));
+                                continue;
+                            }
+                        };
+                        let name_ok = !name.is_empty()
+                            && name
+                                .chars()
+                                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+                        let url_ok = url.starts_with("https://")
+                            || (allow_local
+                                && (url.starts_with("http://127.0.0.1")
+                                    || url.starts_with("http://localhost")));
+                        if !name_ok {
+                            cfg.errors.push(format!(
+                                "{}: bad registry name '{}' (lowercase alphanumeric + hyphens)",
+                                rel, name
+                            ));
+                            continue;
+                        }
+                        if !url_ok {
+                            cfg.errors.push(format!(
+                                "{}: registry '{}' URL must start with https://",
+                                rel, name
+                            ));
+                            continue;
+                        }
+                        parsed.push(RegistrySource { name, url });
+                    }
+                    cfg.registries = parsed;
+                }
+                None => cfg
+                    .errors
+                    .push(format!("{}: registries must be a list", rel)),
+            },
             other => {
                 cfg.warnings
                     .push(format!("{}: unknown config key '{}' (ignored)", rel, other));

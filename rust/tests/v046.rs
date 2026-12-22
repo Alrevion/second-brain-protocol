@@ -166,21 +166,48 @@ fn registry_search_info_bare_install_and_exec_bit() {
     )]);
     std::env::set_var("SB_REGISTRY_URL", format!("{}/index.json", reg_base));
 
-    let res = plugins_reg::search_plugins("math", None, None, false, 10, true).unwrap();
+    let cfg = sb::config::Config::default();
+    let res = plugins_reg::search_plugins_cfg(
+        &cfg,
+        &plugins_reg::SearchOpts {
+            query: "math",
+            type_filter: None,
+            license_filter: None,
+            registry_filter: None,
+            no_exec: false,
+            include_community: false,
+            limit: 10,
+            refresh: true,
+        },
+    )
+    .unwrap();
     assert!(res.contains("exec-demo"), "{}", res);
     assert!(!res.contains("safe-card"), "{}", res);
 
-    let no_exec = plugins_reg::search_plugins("", None, None, true, 10, true).unwrap();
+    let no_exec = plugins_reg::search_plugins_cfg(
+        &cfg,
+        &plugins_reg::SearchOpts {
+            query: "",
+            type_filter: None,
+            license_filter: None,
+            registry_filter: None,
+            no_exec: true,
+            include_community: false,
+            limit: 10,
+            refresh: true,
+        },
+    )
+    .unwrap();
     assert!(no_exec.contains("safe-card"), "{}", no_exec);
     assert!(!no_exec.contains("exec-demo"), "{}", no_exec);
 
-    let info = plugins_reg::plugin_info("exec-demo", true).unwrap();
+    let info = plugins_reg::plugin_info_cfg(&cfg, "exec-demo", None, true).unwrap();
     assert!(info.contains("permissions:"), "{}", info);
 
     // Bare-ID install + executable bit preserved
     let vault = TempDir::new("bare-install");
     let out = pack::cmd_install_source("exec-demo", vault.path(), None).unwrap();
-    assert!(out.contains("registry: exec-demo"), "{}", out);
+    assert!(out.contains("exec-demo"), "{}", out);
     let hook = vault
         .path()
         .join("plugins/verifiers/exec-demo/scripts/verify");

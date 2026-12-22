@@ -47,10 +47,28 @@ type HashMap = std::collections::HashMap<String, Vec<String>>;
 fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     match cmd {
         "init" | "check" | "doctor" | "serve" | "mcp-config" => Some((&[], &["root"])),
-        "install" => Some((&[], &["sha256", "root"])),
+        "install" => Some((&[], &["sha256", "registry", "root"])),
         "plugins" => Some((
-            &["no-exec", "refresh"],
-            &["type", "license", "limit", "root"],
+            &[
+                "no-exec",
+                "refresh",
+                "include-community",
+                "submit",
+                "dry-run",
+            ],
+            &[
+                "type",
+                "license",
+                "limit",
+                "registry",
+                "repo",
+                "url",
+                "archive",
+                "tags",
+                "out",
+                "registry-repo",
+                "root",
+            ],
         )),
         "capture" => Some((&[], &["domain", "root"])),
         "put" => Some((&["stage-only", "verify-urls"], &["json", "file", "root"])),
@@ -485,7 +503,13 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         "install" => {
             let src = args.pos(0);
             let sha = args.value("sha256");
-            match pack::cmd_install_source(&src, &vault_at(&args, 1), sha.as_deref()) {
+            let reg_filter = args.value("registry");
+            match pack::cmd_install_source_with_registry(
+                &src,
+                &vault_at(&args, 1),
+                sha.as_deref(),
+                reg_filter.as_deref(),
+            ) {
                 Ok(text) => {
                     println!("{}", text);
                 }
@@ -493,12 +517,22 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
         }
         "plugins" => {
+            let cfg = config::load(&root_of(&args));
+            if !cfg.errors.is_empty() {
+                fail(&cfg.errors.join("; "));
+            }
+            for w in &cfg.warnings {
+                eprintln!("WARN {}", w);
+            }
             let sub = args
                 .positional
                 .first()
                 .map(String::as_str)
                 .unwrap_or("search");
             let refresh = args.flag("refresh");
+            let reg_filter = args.value("registry");
+            let type_filter = args.value("type");
+            let license_filter = args.value("license");
             let result = match sub {
                 "search" => {
                     let query = if args.positional.len() > 1 {
@@ -510,36 +544,68 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                         .value("limit")
                         .and_then(|s| s.parse::<usize>().ok())
                         .unwrap_or(10);
-                    plugins_reg::search_plugins(
-                        &query,
-                        args.value("type").as_deref(),
-                        args.value("license").as_deref(),
-                        args.flag("no-exec"),
+                    let opts = plugins_reg::SearchOpts {
+                        query: &query,
+                        type_filter: type_filter.as_deref(),
+                        license_filter: license_filter.as_deref(),
+                        registry_filter: reg_filter.as_deref(),
+                        no_exec: args.flag("no-exec"),
+                        include_community: args.flag("include-community"),
                         limit,
                         refresh,
-                    )
+                    };
+                    plugins_reg::search_plugins_cfg(&cfg, &opts)
                 }
                 "info" => {
                     if args.positional.len() < 2 {
-                        fail("usage: sb plugins info <id> [--refresh]");
+                        fail("usage: sb plugins info <id> [--registry <name>] [--refresh]");
                     }
-                    plugins_reg::plugin_info(&args.positional[1], refresh)
+                    plugins_reg::plugin_info_cfg(
+                        &cfg,
+                        &args.positional[1],
+                        reg_filter.as_deref(),
+                        refresh,
+                    )
+                }
+                "publish" => {
+                    let dir =
+                        PathBuf::from(args.positional.get(1).map(String::as_str).unwrap_or("."));
+                    let repo = args.value("repo").unwrap_or_default();
+                    let dl_url = args.value("url");
+                    let archive = args.value("archive").map(PathBuf::from);
+                    let tags = args.value("tags").unwrap_or_default();
+                    let out = args.value("out").map(PathBuf::from);
+                    let reg_repo = args.value("registry-repo").unwrap_or_default();
+                    let submit = args.flag("submit") && !args.flag("dry-run");
+                    let opts = plugins_reg::PublishOpts {
+                        dir: &dir,
+                        repo: &repo,
+                        download_url: dl_url.as_deref(),
+                        archive: archive.as_deref(),
+                        tags: &tags,
+                        out_path: out.as_deref(),
+                        submit,
+                        registry_repo: &reg_repo,
+                    };
+                    plugins_reg::cmd_publish(&opts, &root_of(&args))
                 }
                 _ => {
-                    // Treat `sb plugins <query>` as a shortcut for search.
                     let query = args.positional.join(" ");
                     let limit = args
                         .value("limit")
                         .and_then(|s| s.parse::<usize>().ok())
                         .unwrap_or(10);
-                    plugins_reg::search_plugins(
-                        &query,
-                        args.value("type").as_deref(),
-                        args.value("license").as_deref(),
-                        args.flag("no-exec"),
+                    let opts = plugins_reg::SearchOpts {
+                        query: &query,
+                        type_filter: type_filter.as_deref(),
+                        license_filter: license_filter.as_deref(),
+                        registry_filter: reg_filter.as_deref(),
+                        no_exec: args.flag("no-exec"),
+                        include_community: args.flag("include-community"),
                         limit,
                         refresh,
-                    )
+                    };
+                    plugins_reg::search_plugins_cfg(&cfg, &opts)
                 }
             };
             match result {

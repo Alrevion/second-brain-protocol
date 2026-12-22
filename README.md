@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.4.6" src="https://img.shields.io/badge/version-0.4.6-F59E0B?style=flat-square&labelColor=18181B">
+  <img alt="Version 0.4.7" src="https://img.shields.io/badge/version-0.4.7-F59E0B?style=flat-square&labelColor=18181B">
   <img alt="Rust" src="https://img.shields.io/badge/runtime-Rust-F4F4F5?style=flat-square&labelColor=18181B">
   <img alt="MCP" src="https://img.shields.io/badge/interface-MCP%20%2B%20CLI-2DD4BF?style=flat-square&labelColor=18181B">
   <a href="LICENSE"><img alt="License PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm--NC--1.0.0-A1A1AA?style=flat-square&labelColor=18181B"></a>
@@ -97,13 +97,20 @@ query the read-only MCP tool `find_plugin` (compact 1-line rows; `install` stays
 ```bash
 sb plugins search math
 sb plugins search compliance --no-exec
+sb plugins search math --include-community   # opt-in unverified topic:sbp-plugin repos
 sb plugins info formula-verifier
-sb install formula-verifier                 # resolves platform archive + SHA-256 from registry
+sb install formula-verifier                 # bare ID (official) or <owner>/<id>, --registry <name>
+sb plugins publish ./my-pack --repo https://github.com/you/sb-pack-foo --url https://...tar.gz --archive my-pack.tar.gz
 sb install ./packs/my-pack
 sb install github:owner/sb-pack-example@v0.1.0
 sb install https://github.com/Alrevion/second-brain-protocol/releases/latest/download/sb-pack-experiment-engine.tar.gz
 sb install https://example.com/pack.tar.gz --sha256 <64-hex-digest>
 ```
+
+Web catalog: https://alrevion.github.io/sb-registry/ · Teams can add private catalogs via
+`registries:` in `sb.yaml` (`official` stays first unless `registries_replace: true`; ambiguous
+IDs require `--registry <name>` or `<owner>/<id>`). `sb plugins publish` defaults to dry-run and
+uses your local `gh` CLI only when `--submit` is passed (never stores tokens).
 
 Archives are extracted to a temp directory (preserving executable `+x` bits), checked against
 symlinks, hardlinks, path traversal, and size/entry limits, and validated against

@@ -185,13 +185,15 @@ fn tools() -> Value {
             },
             "required": ["ref"]
         })),
-        ("find_plugin", "Search the official SB plugin registry (read-only; compact 1-line projection). Never installs code automatically.", json!({
+        ("find_plugin", "Search configured SBP plugin registries (read-only; compact 1-line projection). Never installs code automatically.", json!({
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "type": {"type": "string", "description": "domain-card|verifier|connector|distiller|intake|retention|retriever|surface|pack"},
+                "type": {"type": "string", "description": "domain-card|verifier|connector|distiller|intake|retention|retriever|surface|pack|community"},
                 "license": {"type": "string"},
+                "registry": {"type": "string", "description": "restrict search to one configured registry name"},
                 "no_exec": {"type": "boolean"},
+                "include_community": {"type": "boolean", "description": "opt-in unverified topic:sbp-plugin repos from isolated discovered.json"},
                 "limit": {"type": "integer"},
                 "refresh": {"type": "boolean"}
             },
@@ -468,18 +470,30 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             &default_scope(),
             args.get("local").and_then(Value::as_bool).unwrap_or(false),
         ),
-        "find_plugin" => crate::plugins_reg::search_plugins(
-            &s("query"),
-            args.get("type").and_then(Value::as_str),
-            args.get("license").and_then(Value::as_str),
-            args.get("no_exec")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize,
-            args.get("refresh")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        ),
+        "find_plugin" => {
+            let cfg = crate::config::load(root);
+            let q = s("query");
+            let opts = crate::plugins_reg::SearchOpts {
+                query: &q,
+                type_filter: args.get("type").and_then(Value::as_str),
+                license_filter: args.get("license").and_then(Value::as_str),
+                registry_filter: args.get("registry").and_then(Value::as_str),
+                no_exec: args
+                    .get("no_exec")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                include_community: args
+                    .get("include_community")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                limit: args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize,
+                refresh: args
+                    .get("refresh")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            };
+            crate::plugins_reg::search_plugins_cfg(&cfg, &opts)
+        }
         _ => Err(format!("unknown tool '{}'", name)),
     }
 }

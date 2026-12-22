@@ -4,6 +4,29 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.7] - 2026-12-22
+
+Hardened plugin ecosystem: `sb plugins publish`, `<owner>/<id>` namespaces, multi-registry
+`registries:` config, and quarantined `topic:sbp-plugin` discovery.
+
+### Added
+- `rust/src/plugins_reg.rs`:
+  - **`sb plugins publish <dir>`**: validates the pack fail-closed (`pack::validate_pack_dir`),
+    derives namespaced `<owner>/<pack>` from `--repo`, rejects non-`https://` URLs and secret-like
+    tokens, computes real SHA-256 from `--archive`, defaults to dry-run, and delegates optional
+    `--submit` to the user's already-authenticated `gh` CLI (never stores tokens or auto-merges).
+  - **Namespaces `<owner>/<id>`** with strict charset validation and anti-impersonation owner
+    checks; bare IDs stay reserved for `verified: true` official entries in `sb-registry`.
+  - **Multi-registry `registries:`** in `sb.yaml` / `.sb/config.yaml` (HTTPS-only; `official`
+    stays first unless `registries_replace: true`; `[registry]` label on multi-registry search
+    rows; ambiguous IDs refused on `install`/`info` unless `--registry` or `<owner>/<id>` is
+    specified; per-registry fail-open warning).
+  - **Quarantined `--include-community`** option (CLI + MCP `find_plugin`): fetches sibling
+    `discovered.json` (`topic:sbp-plugin`), strips control characters, truncates descriptions to
+    180 chars, marks `verified=false`, and blocks silent bare-ID installs.
+- `rust/tests/v047.rs`: tests namespace validation, multi-registry labeling & ambiguity refusal,
+  `discovered.json` sanitization, and `sb plugins publish` dry-run / secret / HTTP guards.
+
 ## [0.4.6] - 2026-12-22
 
 Built-in plugin registry search (`Alrevion/sb-registry`), bare-ID install, executable bit

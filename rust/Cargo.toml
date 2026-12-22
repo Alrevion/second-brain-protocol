@@ -1,6 +1,6 @@
 [package]
 name = "sb"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2021"
 description = "SBP — Second Brain Protocol reference runtime (CLI: sb): envelope model, indexer, hybrid retrieval, loop gates, MCP server"
 license = "PolyForm-Noncommercial-1.0.0"
