@@ -1,0 +1,79 @@
+name: Release macOS
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example v0.4.8)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build and upload macOS (arm64 + x86_64)
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Resolve release tag
+        id: release-tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            tag='${{ github.event.release.tag_name }}'
+          else
+            tag='${{ inputs.tag }}'
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release-tag.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: release-macos-dual
+
+      - name: Build macOS arm64 & x86_64 binaries
+        run: |
+          cargo build --release --manifest-path rust/Cargo.toml --target aarch64-apple-darwin
+          cargo build --release --manifest-path rust/Cargo.toml --target x86_64-apple-darwin
+
+      - name: Stage assets and refresh checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          mkdir -p dist
+          cp rust/target/aarch64-apple-darwin/release/sb dist/sb-aarch64-apple-darwin
+          cp rust/target/x86_64-apple-darwin/release/sb dist/sb-x86_64-apple-darwin
+
+          if gh release download "$TAG" --pattern SHA256SUMS.txt --dir dist 2>/dev/null; then
+            cd dist
+            sha256sum sb-aarch64-apple-darwin sb-x86_64-apple-darwin >> SHA256SUMS.txt
+          else
+            cd dist
+            sha256sum sb-aarch64-apple-darwin sb-x86_64-apple-darwin > SHA256SUMS.txt
+          fi
+          cat SHA256SUMS.txt
+
+      - name: Upload macOS assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          gh release upload "$TAG" \
+            dist/sb-aarch64-apple-darwin \
+            dist/sb-x86_64-apple-darwin \
+            dist/SHA256SUMS.txt \
+            --clobber
