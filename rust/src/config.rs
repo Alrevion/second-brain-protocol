@@ -54,7 +54,9 @@ impl Default for Config {
             embed_url: None,
             embed_model: None,
             allow_cloud_embed: true,
-            mcp_allow_confirm: true,
+            // Fail-safe default: an MCP agent must never be able to self-confirm
+            // verified/personal atoms unless the vault owner explicitly opts in.
+            mcp_allow_confirm: false,
             auto_update: "auto".into(),
             registries: Vec::new(),
             registries_replace: false,

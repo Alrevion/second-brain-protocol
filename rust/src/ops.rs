@@ -304,6 +304,26 @@ fn type_prefix(ty: &str) -> &str {
     }
 }
 
+/// True if `.sb/state.db` holds a passing (`exit_code = 0`) verification
+/// receipt for this exact content hash, issued by a verifier plugin that still
+/// exists and declares `executes: true`.
+pub fn has_passing_receipt(root: &Path, content_hash: &str) -> bool {
+    let state = crate::store::open_state(root);
+    let Ok(mut stmt) = state.prepare(
+        "SELECT verifier FROM verify_receipts WHERE content_hash=?1 AND exit_code=0 \
+         ORDER BY id DESC",
+    ) else {
+        return false;
+    };
+    let names: Vec<String> = stmt
+        .query_map([content_hash], |r| r.get::<_, String>(0))
+        .map(|it| it.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    names
+        .iter()
+        .any(|name| crate::sandbox::verifier_exists(root, name))
+}
+
 fn check_accept_gates(
     atom: &Value,
     body: &str,
@@ -330,8 +350,9 @@ fn check_accept_gates(
         }
         if !model::has_evidence(atom, body) {
             return Err(
-                "refused: cls: verified requires evidence — set frontmatter 'src' or fill \
-                 the '## Evidence' section"
+                "refused: cls: verified requires grounded evidence — set frontmatter 'src' \
+                 or cite a source (URL, [[atom]], raw/ path, verifier receipt) under \
+                 '## Evidence'; self-asserted prose does not count"
                     .into(),
             );
         }
@@ -984,6 +1005,14 @@ pub fn cmd_accept(
     }
     let cls = model::get_string(&atom, "cls");
     check_accept_gates(&atom, &body, confirm_verified, confirm_personal)?;
+    if cls == "verified" && !has_passing_receipt(root, &crate::util::content_hash(&text)) {
+        return Err(
+            "refused: cls: verified requires a passing verifier receipt — run \
+             `sb hook <verifier-plugin> verify <staged-ref>` (exit 0) against this exact \
+             staged content, then retry accept"
+                .into(),
+        );
+    }
 
     let new_id = model::get_string(&atom, "id");
     let new_ver = atom.get("version").and_then(Value::as_i64).unwrap_or(1);

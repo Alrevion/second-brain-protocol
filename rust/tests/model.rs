@@ -273,22 +273,39 @@ fn l0_blockers_env_drift_and_local() {
         validate(&atom, &reg),
         (Vec::<String>::new(), Vec::<String>::new())
     );
+    let env_ok = map_of(json!({"engine": "2.0", "budget": 100}));
+    assert!(l0_blockers(&atom, &Map::new(), &env_ok, "2026-12-21").is_empty());
     let engine_ok = map_of(json!({"engine": "2.0"}));
-    assert!(l0_blockers(&atom, &Map::new(), &engine_ok, "2026-12-21").is_empty());
-    let engine_bad = map_of(json!({"engine": "9.9"}));
+    let blockers = l0_blockers(&atom, &Map::new(), &engine_ok, "2026-12-21");
+    assert!(
+        any_contains(&blockers, "env 'budget=100' not supplied"),
+        "{:?}",
+        blockers
+    );
+    let engine_bad = map_of(json!({"engine": "9.9", "budget": 100}));
     let blockers = l0_blockers(&atom, &Map::new(), &engine_bad, "2026-12-21");
     assert!(
         any_contains(&blockers, "env drift: engine"),
         "{:?}",
         blockers
     );
-    // no --env supplied => no drift claimed
-    assert!(l0_blockers(&atom, &Map::new(), &Map::new(), "2026-12-21").is_empty());
+    // no --env supplied => env-bound protocol cannot close L0 (missing keys block)
+    let blockers = l0_blockers(&atom, &Map::new(), &Map::new(), "2026-12-21");
+    assert!(
+        any_contains(&blockers, "env 'engine=2.0' not supplied"),
+        "{:?}",
+        blockers
+    );
+    assert!(
+        any_contains(&blockers, "env 'budget=100' not supplied"),
+        "{:?}",
+        blockers
+    );
     atom["local"] = json!(true);
-    assert!(!l0_blockers(&atom, &Map::new(), &Map::new(), "2026-12-21").is_empty());
+    assert!(!l0_blockers(&atom, &Map::new(), &env_ok, "2026-12-21").is_empty());
     let mut local_session = Map::new();
     local_session.insert("__local".into(), json!(true));
-    assert!(l0_blockers(&atom, &local_session, &Map::new(), "2026-12-21").is_empty());
+    assert!(l0_blockers(&atom, &local_session, &env_ok, "2026-12-21").is_empty());
 }
 
 #[test]

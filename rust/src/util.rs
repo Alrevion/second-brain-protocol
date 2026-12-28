@@ -106,6 +106,12 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(sha256_hex(&fs::read(path)?))
 }
 
+/// Normalized text hash used to bind verification receipts to atom content.
+pub fn content_hash(text: &str) -> String {
+    let norm = text.replace("\r\n", "\n");
+    sha256_hex(norm.trim_end().as_bytes())
+}
+
 /// Read a file as text, replacing invalid UTF-8 (like errors="replace").
 pub fn read_text(path: &Path) -> std::io::Result<String> {
     let bytes = fs::read(path)?;

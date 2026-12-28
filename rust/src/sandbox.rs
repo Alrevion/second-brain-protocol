@@ -224,22 +224,100 @@ impl Sandbox {
         Ok(())
     }
 
-    /// Run a plugin executable: scrubbed env, vault cwd, hard timeout.
+    /// macOS SBPL profile: deny writes outside declared paths, hide the user's
+    /// home directory (except the vault) from reads, and fail closed on
+    /// network unless `permissions.network: true`. `None` when no OS sandbox
+    /// mechanism is available on this platform.
+    #[cfg(target_os = "macos")]
+    fn os_profile(&self) -> Option<String> {
+        if !Path::new("/usr/bin/sandbox-exec").is_file() {
+            return None;
+        }
+        let root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
+        let mut p = String::from("(version 1)\n(allow default)\n");
+        p.push_str("(deny file-write*)\n");
+        for path in &self.paths {
+            let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+            p.push_str(&format!(
+                "(allow file-write* (subpath \"{}\"))\n",
+                sbpl_escape(&canon.to_string_lossy())
+            ));
+        }
+        p.push_str("(allow file-write* (literal \"/dev/null\"))\n");
+        if let Ok(home) = std::env::var("HOME") {
+            let home_path = PathBuf::from(&home);
+            if !home.is_empty() && root.starts_with(&home_path) && root != home_path {
+                p.push_str(&format!(
+                    "(deny file-read* (subpath \"{}\"))\n",
+                    sbpl_escape(&home)
+                ));
+                p.push_str(&format!(
+                    "(allow file-read* (subpath \"{}\"))\n",
+                    sbpl_escape(&root.to_string_lossy())
+                ));
+            }
+        }
+        if self.net_hosts.is_some() {
+            // SBPL cannot express hostname allowlists; any declared
+            // allowlist is enforced fail-closed at the OS level (in-process
+            // helpers such as http_post_json still enforce the exact list).
+            p.push_str("(deny network*)\n");
+        }
+        Some(p)
+    }
+
+    /// Run a plugin executable: scrubbed env (allowlist only), vault cwd,
+    /// hard timeout, and OS-level sandbox on macOS when available.
     pub fn spawn(
         &self,
         argv: &[String],
         timeout: u64,
     ) -> Result<std::process::Output, SandboxViolation> {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..]);
+        let mut cmd;
+        #[cfg(target_os = "macos")]
+        {
+            match self.os_profile() {
+                Some(profile) => {
+                    cmd = Command::new("/usr/bin/sandbox-exec");
+                    cmd.arg("-p").arg(profile);
+                    cmd.args(argv);
+                }
+                None => {
+                    cmd = Command::new(&argv[0]);
+                    cmd.args(&argv[1..]);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            cmd = Command::new(&argv[0]);
+            cmd.args(&argv[1..]);
+        }
         cmd.current_dir(&self.root);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
-        // scrub env: drop secrets and SB_* values, then re-export declarations
-        for (key, _) in std::env::vars_os() {
-            let key = key.to_string_lossy().to_string();
-            if key.starts_with("SB_") || key == "OPENAI_API_KEY" || key == "ANTHROPIC_API_KEY" {
-                cmd.env_remove(&key);
+        // Allowlist env: drop everything (secrets, HOME, SB_* state) and pass
+        // through only the neutral variables a script may legitimately need.
+        cmd.env_clear();
+        for (key, val) in std::env::vars_os() {
+            let k = key.to_string_lossy();
+            if matches!(
+                k.as_ref(),
+                "PATH"
+                    | "LANG"
+                    | "LC_ALL"
+                    | "LC_CTYPE"
+                    | "TERM"
+                    | "TMPDIR"
+                    | "SYSTEMROOT"
+                    | "WINDIR"
+                    | "COMSPEC"
+                    | "PATHEXT"
+            ) {
+                cmd.env(&key, &val);
             }
         }
         cmd.env(SB_PERMISSIONS_ENV, self.export_env());
@@ -308,8 +386,87 @@ impl Sandbox {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sbpl_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// True if a plugin named `name` of type `verifier` exists under `plugins/`.
+pub fn verifier_exists(root: &Path, name: &str) -> bool {
+    let plugins = root.join("plugins");
+    if !plugins.is_dir() {
+        return false;
+    }
+    let mut found = false;
+    model::walk_all(&plugins, &mut |p| {
+        if found || p.file_name().map(|n| n != "plugin.json").unwrap_or(true) {
+            return;
+        }
+        if let Ok(text) = read_text(p) {
+            if let Ok(manifest) = serde_json::from_str::<Value>(&text) {
+                if model::get_string(&manifest, "name") == name
+                    && model::get_string(&manifest, "type") == "verifier"
+                    && model::truthy(manifest.get("executes"))
+                {
+                    found = true;
+                }
+            }
+        }
+    });
+    found
+}
+
+/// Resolve the atom file a `verify` hook was pointed at (path, staged or
+/// memory-relative reference, or bare id). Never escapes the vault.
+fn resolve_verify_target(root: &Path, target: &str) -> Option<PathBuf> {
+    let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let t = target.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let direct = root.join(t);
+    if direct.is_file() {
+        let canon = direct.canonicalize().ok()?;
+        if canon.starts_with(&canon_root) {
+            return Some(canon);
+        }
+    }
+    let stem = t.trim_end_matches(".md");
+    let mut hit: Option<PathBuf> = None;
+    for sub in ["staging", "memory"] {
+        let dir = root.join(sub);
+        if !dir.is_dir() {
+            continue;
+        }
+        model::walk_all(&dir, &mut |p| {
+            if hit.is_some() {
+                return;
+            }
+            if !p.extension().map(|e| e == "md").unwrap_or(false) {
+                return;
+            }
+            let fstem = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let rel = p
+                .strip_prefix(root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if fstem == stem || rel == stem || rel == format!("staging/{}.md", stem) {
+                hit = p.canonicalize().ok();
+            }
+        });
+    }
+    hit.filter(|p| p.starts_with(&canon_root))
+}
+
 /// `sb hook <plugin> <hook> [args...]` — run a declared hook executable under
 /// its declared permissions. Returns (stdout+stderr, exit_code).
+/// For `type: verifier` plugins, a successful `verify` run with an atom
+/// reference as its first argument records a verification receipt bound to the
+/// atom's normalized content hash (`verify_receipts` in `.sb/state.db`).
 pub fn cmd_hook(
     root: &Path,
     plugin_name: &str,
@@ -422,8 +579,30 @@ pub fn cmd_hook(
         .map_err(|e: SandboxViolation| e.0)?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    Ok((
-        format!("{}{}", stdout, stderr),
-        output.status.code().unwrap_or(1),
-    ))
+    let code = output.status.code().unwrap_or(1);
+    if hook == "verify" && code == 0 && model::get_string(&manifest, "type") == "verifier" {
+        if let Some(target) = extra.first() {
+            if let Some(path) = resolve_verify_target(root, target) {
+                if let Ok(text) = read_text(&path) {
+                    let hash = crate::util::content_hash(&text);
+                    let out_hash =
+                        crate::util::sha256_hex(format!("{}{}", stdout, stderr).as_bytes());
+                    let state = crate::store::open_state(root);
+                    let _ = state.execute(
+                        "INSERT INTO verify_receipts(ts, subject, content_hash, verifier, \
+                         exit_code, output_sha256) VALUES (?1,?2,?3,?4,?5,?6)",
+                        rusqlite::params![
+                            crate::util::today_iso(),
+                            target,
+                            hash,
+                            plugin_name,
+                            code,
+                            out_hash
+                        ],
+                    );
+                }
+            }
+        }
+    }
+    Ok((format!("{}{}", stdout, stderr), code))
 }

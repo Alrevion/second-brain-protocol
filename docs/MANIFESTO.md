@@ -333,11 +333,27 @@ by code:
 3. **Staging & confirmation tracks** — flat `staging/<file>.md` is the canonical quarantine layout
    (readers walk recursively). `put` auto-accepts non-private `seed`, `event`, `micro`, `synthesis`,
    `contact`, `company`, and `deal` atoms straight to `memory/<domain>/` + re-indexes; `cls: verified`
-   protocols always stage and require `status: done`, a decisive verdict, evidence, and
-   `confirm_verified=true` (`--confirm-verified`); `decision`, `value`, `commitment`, and
-   `scope: private` records always stage for `confirm_personal=true` (`--confirm-personal`).
-   Teams can set `mcp_allow_confirm: false` in `sb.yaml`/`.sb/config.yaml` to keep confirmation
-   strictly CLI-only. `verified` never auto-accepts.
+   protocols always stage and require `status: done`, a decisive verdict, **grounded** evidence
+   (frontmatter `src`, or an `## Evidence` block citing a URL / `[[atom]]` / `raw/…` path /
+   `command:`/`verifier:`/`receipt:` reference — self-asserted prose is refused), a passing
+   **verifier receipt** (`sb hook <verifier-plugin> verify <staged-ref>` exit 0, bound to the
+   staged content hash in `.sb/state.db`; any edit invalidates it), and `confirm_verified=true`
+   (`--confirm-verified`); `decision`, `value`, `commitment`, and `scope: private` records always
+   stage for `confirm_personal=true` (`--confirm-personal`). MCP confirmation is refused by
+   default (`mcp_allow_confirm: false`); setting `mcp_allow_confirm: true` in
+   `sb.yaml`/`.sb/config.yaml` is the only way to let an agent confirm. `verified` never
+   auto-accepts.
+3b. **Loop stage gate** — an L0 miss creates a code-gated ask session (`ask-<id>`); REGULATOR →
+   GATHER → VERIFY → DISTILL → WRITE-BACK progression lives in `.sb/state.db` and is advanced only
+   through `sb run --ask <id> --stage <stage> --result "…"` (CLI or MCP `run`). Out-of-order
+   stages, a REGULATOR without an L1–L4 ceiling + why, a GATHER without a source, a VERIFY without
+   a decisive outcome, a WRITE-BACK without a filed atom, and `sb distill --ask <id>` before
+   VERIFY are all refused by code.
+3c. **Hook containment** — verifier/hook scripts run with an allowlisted env (all secrets, `HOME`
+   and `SB_*` dropped) and, on macOS, under `sandbox-exec`: writes denied outside declared
+   `permissions.paths`, `$HOME` reads denied except the vault, network denied unless
+   `permissions.network: true` (host allowlists are enforced in-process by `http_post_json` and
+   fail closed for spawned scripts).
 4. **CI check** — `sb check` catches unparseable frontmatter, drifted fields, broken manifests,
    registry collisions, concurrent version conflicts, expired volatile facts, stale indexes;
    `sb gen-docs --check` catches documentation drift from the schemas; `tests/` carries the gate

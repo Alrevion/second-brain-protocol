@@ -9,8 +9,8 @@
 //! are never indexed.
 
 use sb::{
-    audit, check, config, distill, gendocs, mcp, ops, pack, plugins_reg, sandbox, search, store,
-    update, VERSION,
+    audit, check, config, distill, facade, gendocs, mcp, ops, pack, plugins_reg, sandbox, search,
+    store, update, VERSION,
 };
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -89,12 +89,19 @@ fn allowed_flags(cmd: &str) -> Option<(&'static [&'static str], &'static [&'stat
         "neighbors" => Some((&["local"], &["depth", "kind", "scope", "root"])),
         "impact" => Some((&["local"], &["depth", "scope", "root"])),
         "hit" => Some((&["own", "local"], &["param", "env", "scope", "root"])),
-        "run" => Some((&[], &["depth", "question", "refs", "root"])),
+        "run" => Some((
+            &[],
+            &[
+                "depth", "question", "refs", "root", "ask", "stage", "result",
+            ],
+        )),
         "registry" => Some((&[], &["write", "root"])),
         "audit" => Some((&["verify-urls"], &["stale-days", "root"])),
         "distill" => Some((
             &[],
-            &["run", "file", "plugin", "domain", "refs", "depth", "root"],
+            &[
+                "run", "file", "plugin", "domain", "refs", "depth", "root", "ask",
+            ],
         )),
         "hook" => Some((&[], &["root"])),
         "gen-docs" => Some((&["check"], &["root"])),
@@ -433,10 +440,31 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
             }
         }
         "run" => {
+            if let Some(raw_ask) = args.value("ask") {
+                let Some(ask_id) = raw_ask.parse::<i64>().ok() else {
+                    fail("usage: sb run --ask <id> --stage <regulator|gather|verify|distill|write-back> --result \"...\" [--refs a b]");
+                };
+                let stage = args.value("stage").unwrap_or_default();
+                let result = args.value("result").unwrap_or_default();
+                match facade::advance(
+                    &root_of(&args),
+                    ask_id,
+                    &stage,
+                    &result,
+                    &args.value("refs").unwrap_or_default(),
+                ) {
+                    Ok(text) => println!("{}", text),
+                    Err(e) => fail(&e),
+                }
+                return;
+            }
             let depth = args.value("depth").unwrap_or_default();
             let question = args.value("question").unwrap_or_default();
             if depth.is_empty() || question.is_empty() {
-                fail("usage: sb run --depth L1 --question \"...\" [--refs a b]");
+                fail(
+                    "usage: sb run --depth L1 --question \"...\" [--refs a b] \
+                     | sb run --ask <id> --stage <stage> --result \"...\"",
+                );
             }
             match search::run(
                 &root_of(&args),
@@ -495,6 +523,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
                 &args
                     .value("depth")
                     .unwrap_or_else(|| cfg.default_depth_promote.clone()),
+                args.value("ask").and_then(|v| v.parse().ok()),
             ) {
                 Ok(text) => println!("{}", text),
                 Err(e) => fail(&e),

@@ -41,13 +41,14 @@ Updated: 2026-12-22 · Current release: `v0.4.7`
 - [x] **Optional `src_archive` field** in `schemas/envelope.schema.json`, `put`, MCP schema, and regenerated `docs/ENVELOPE.md`.
 - [x] **Synced long-form docs** (`docs/MANIFESTO.md`, `docs/ENVELOPE.md`, `docs/VECTOR-STORE.md`, `README.md`, `CHANGELOG.md`).
 - [x] **Embedded default schemas (`include_str!`)** for `cargo install` outside a repo checkout (`sb init`, `sb doctor`, `model::load`).
-- [x] **Optional human-only confirmation mode (`mcp_allow_confirm: false`)** in `sb.yaml` / `.sb/config.yaml`.
+- [x] **Human-only confirmation by default (`mcp_allow_confirm: false`)** — opt in via `sb.yaml` / `.sb/config.yaml`.
+- [x] **Verification receipts + code-gated loop stages** (`verify_receipts` / `ask_sessions` in `.sb/state.db`), grounded evidence, macOS `sandbox-exec` hook containment, structured distillation (v0.4.8).
 - [x] **Documented canonical language & token-efficiency convention** in `docs/ENVELOPE.md §9` and `docs/MANIFESTO.md §14`.
 - [x] **Cross-domain mechanism transfer radar:** `## Candidate mechanisms (untested here)` computed section in `sb registry <domain>` + optional `watch_for: [...]` on domain cards with 1-line `TRANSFER HINT:` in `sb put`.
 
 ## Remaining Near-Term (Manual / Optional)
 
-- [ ] **Optional `write-receipt` / strict-MCP enforcement:** only needed if untrusted agents retain direct filesystem write access to `memory/` alongside MCP.
+- [x] **Verification receipts / strict MCP writes:** receipt-gated verified accept + default-off MCP confirmation shipped in v0.4.8.
 - [ ] **Vector embeddings on live vault:** configure `SB_EMBED_URL` (local Ollama) or `OPENAI_API_KEY` + `sb.yaml` and run `sb index . --embed` for hybrid FTS5 + cosine RRF retrieval.
 - [ ] **GitHub Social Preview (manual):** upload `docs/assets/social-preview.png` in `Alrevion/second-brain-protocol` **Settings → General → Social preview** (not supported by GitHub API).
 

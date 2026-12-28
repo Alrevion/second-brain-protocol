@@ -37,10 +37,70 @@ struct Preset {
 }
 
 struct Extracted {
+    hypotheses: Vec<String>,
     steps: Vec<String>,
     evidence: Vec<String>,
     failures: Vec<String>,
+    verdict_signals: Vec<String>,
+    delta: Vec<String>,
     refs: Vec<String>,
+}
+
+fn heading_kind(line: &str) -> Option<&'static str> {
+    let rest = line.trim_start_matches('#').trim().to_ascii_lowercase();
+    let stripped = rest
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ')
+        .trim();
+    let kinds: [(&str, &str); 12] = [
+        ("hypothes", "hypotheses"),
+        ("falsif", "hypotheses"),
+        ("predict", "hypotheses"),
+        ("method", "steps"),
+        ("step", "steps"),
+        ("procedure", "steps"),
+        ("evidence", "evidence"),
+        ("result", "evidence"),
+        ("output", "evidence"),
+        ("verdict", "verdict"),
+        ("conclusion", "verdict"),
+        ("delta", "delta"),
+    ];
+    for (needle, kind) in kinds {
+        if stripped.starts_with(needle) {
+            return Some(kind);
+        }
+    }
+    if stripped.starts_with("change") || stripped.starts_with("supersed") {
+        return Some("delta");
+    }
+    None
+}
+
+fn is_hypothesis_line(low: &str) -> bool {
+    low.contains("hypothes")
+        || low.contains("falsif")
+        || low.contains("predict")
+        || low.starts_with("h0:")
+        || low.starts_with("h1:")
+        || low.contains("we expect")
+        || low.contains("гипотез")
+}
+
+fn is_verdict_signal(low: &str) -> bool {
+    low.contains("works")
+        || low.contains("fails")
+        || low.contains("partial")
+        || low.contains("confirmed")
+        || low.contains("refuted")
+        || low.contains("verdict")
+}
+
+fn is_delta_line(low: &str) -> bool {
+    low.contains("supersed")
+        || low.contains("spawns")
+        || low.contains("delta")
+        || low.contains("replaces")
+        || low.contains("this changes")
 }
 
 fn is_failure_line(line: &str) -> bool {
@@ -78,9 +138,12 @@ fn is_numbered_step(line: &str) -> bool {
 }
 
 fn extract_trajectory(text: &str, seed_refs: &[String]) -> Extracted {
+    let mut hypotheses: Vec<String> = Vec::new();
     let mut steps: Vec<String> = Vec::new();
     let mut evidence: Vec<String> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
+    let mut verdict_signals: Vec<String> = Vec::new();
+    let mut delta: Vec<String> = Vec::new();
     let mut ref_set: BTreeSet<String> = seed_refs.iter().cloned().collect();
 
     for cap in wiki_re().captures_iter(text) {
@@ -104,10 +167,20 @@ fn extract_trajectory(text: &str, seed_refs: &[String]) -> Extracted {
     let mut seen_steps: BTreeSet<String> = BTreeSet::new();
     let mut seen_ev: BTreeSet<String> = BTreeSet::new();
     let mut seen_fail: BTreeSet<String> = BTreeSet::new();
+    let mut seen_hyp: BTreeSet<String> = BTreeSet::new();
+    let mut seen_ver: BTreeSet<String> = BTreeSet::new();
+    let mut seen_delta: BTreeSet<String> = BTreeSet::new();
+    let mut section: Option<&'static str> = None;
 
     for raw in text.lines() {
         let line = raw.trim();
-        if line.is_empty() || line == "---" || line.starts_with("# ") || line.starts_with("```") {
+        if line.is_empty() || line == "---" || line.starts_with("```") {
+            continue;
+        }
+        if line.starts_with("## ") || line.starts_with("# ") {
+            // Track which structural section the trajectory is in so items land
+            // in the right protocol section instead of a flat bullet list.
+            section = heading_kind(line);
             continue;
         }
         let clean = line
@@ -117,13 +190,39 @@ fn extract_trajectory(text: &str, seed_refs: &[String]) -> Extracted {
         if clean.is_empty() {
             continue;
         }
+        let low = clean.to_ascii_lowercase();
+
+        // Hypothesis / falsification pairs get their own section.
+        if is_hypothesis_line(&low) || section == Some("hypotheses") {
+            if hypotheses.len() < MAX_EXTRACTED_ITEMS && seen_hyp.insert(clean.to_string()) {
+                hypotheses.push(clean.to_string());
+            }
+            continue;
+        }
+        // Delta statements (what this supersedes / spawns / changes).
+        if section == Some("delta") || is_delta_line(&low) {
+            if delta.len() < MAX_EXTRACTED_ITEMS && seen_delta.insert(clean.to_string()) {
+                delta.push(clean.to_string());
+            }
+            continue;
+        }
+        // Failures before generic steps so cause→effect failures are kept.
         if is_failure_line(clean) && failures.len() < MAX_EXTRACTED_ITEMS {
             if seen_fail.insert(clean.to_string()) {
                 failures.push(clean.to_string());
             }
             continue;
         }
-        if (line.starts_with("- ") || line.starts_with("* ") || is_numbered_step(line))
+        if is_verdict_signal(&low) && section == Some("verdict") {
+            if verdict_signals.len() < MAX_EXTRACTED_ITEMS && seen_ver.insert(clean.to_string()) {
+                verdict_signals.push(clean.to_string());
+            }
+            continue;
+        }
+        if (section == Some("steps")
+            || line.starts_with("- ")
+            || line.starts_with("* ")
+            || is_numbered_step(line))
             && steps.len() < MAX_EXTRACTED_ITEMS
         {
             if seen_steps.insert(line.to_string()) {
@@ -138,8 +237,7 @@ fn extract_trajectory(text: &str, seed_refs: &[String]) -> Extracted {
             || line.contains("->")
             || line.contains('→')
             || line.chars().any(|c| c.is_ascii_digit());
-        if has_signal
-            && !line.starts_with("##")
+        if (has_signal || section == Some("evidence") || section == Some("verdict"))
             && evidence.len() < MAX_EXTRACTED_ITEMS
             && seen_ev.insert(clean.to_string())
         {
@@ -147,10 +245,27 @@ fn extract_trajectory(text: &str, seed_refs: &[String]) -> Extracted {
         }
     }
 
+    // Numeric measurement summary strengthens the evidence section.
+    let numbers = evidence
+        .iter()
+        .filter(|e| e.chars().any(|c| c.is_ascii_digit()))
+        .count();
+    if numbers > 0 {
+        evidence.push(format!(
+            "signals: {} line(s) with numeric measurements; {} failure signal(s); {} verdict signal(s)",
+            numbers,
+            failures.len(),
+            verdict_signals.len()
+        ));
+    }
+
     Extracted {
+        hypotheses,
         steps,
         evidence,
         failures,
+        verdict_signals,
+        delta,
         refs: ref_set.into_iter().collect(),
     }
 }
@@ -262,7 +377,18 @@ pub fn cmd_distill(
     domain: Option<&str>,
     refs_raw: &str,
     depth: &str,
+    ask_id: Option<i64>,
 ) -> Result<String, String> {
+    if let Some(aid) = ask_id {
+        let stage = crate::facade::loop_stage(root, aid)?;
+        if !matches!(stage.as_str(), "distill" | "write-back" | "done") {
+            return Err(format!(
+                "refused: ask-{} is at stage '{}' — complete REGULATOR → GATHER → VERIFY \
+                 (`sb run --ask {} --stage ...`) before distilling",
+                aid, stage, aid
+            ));
+        }
+    }
     let state = open_state(root);
     let (question, refs, source, run_depth, trajectory_text);
     if let Some(file) = trajectory_file {
@@ -346,13 +472,34 @@ pub fn cmd_distill(
         &evidence_items,
         "<!-- raw/ links; trajectory material is unverified until re-checked. -->",
     );
-    let failures_note = if extracted.failures.is_empty() {
+    let hypothesis_section = format_bullets(
+        &extracted.hypotheses,
+        "<!-- State the hypothesis and what would falsify it; trajectory material is unverified. -->",
+    );
+    let delta_section = format_bullets(
+        &extracted.delta,
+        "<!-- What this changes; what it supersedes; what it spawns. -->",
+    );
+    let mut verdict_parts: Vec<String> = Vec::new();
+    if !extracted.verdict_signals.is_empty() {
+        verdict_parts.push(format!(
+            "Observed verdict signals (unverified draft):\n{}",
+            format_bullets(&extracted.verdict_signals, "")
+        ));
+    }
+    if !extracted.failures.is_empty() {
+        verdict_parts.push(format!(
+            "Observed failure signals (unverified draft):\n{}",
+            format_bullets(&extracted.failures, "")
+        ));
+    }
+    let failures_note = if verdict_parts.is_empty() {
         "<!-- works | fails | partial | unresolved | degraded + conf + what would change it -->"
             .to_string()
     } else {
         format!(
-            "<!-- works | fails | partial | unresolved | degraded + conf + what would change it -->\n\nObserved failure signals (unverified draft):\n{}",
-            format_bullets(&extracted.failures, "")
+            "<!-- works | fails | partial | unresolved | degraded + conf + what would change it -->\n\n{}",
+            verdict_parts.join("\n\n")
         )
     };
     let body = format!(
@@ -360,9 +507,8 @@ pub fn cmd_distill(
          conf: 0.3\nstability: volatile\nrecheck: {}\nproducer: {}\n{}\n---\n\n\
          # {}\n\n## 0. Level declaration\nDistilled from {} by preset `{}`. The verdict below \
          is a DRAFT for review — a distiller never mints `verified`; acceptance happens in \
-         staging review.\n\n## 3. Method\n{}\n\n## 4. Evidence\n{}\n\n\
-         ## 5. Verdict\n{}\n\n## 6. Delta\n\
-         <!-- What this changes; what it supersedes; what it spawns. -->\n",
+         staging review.\n\n## 2. Hypothesis & falsification\n{}\n\n## 3. Method\n{}\n\n\
+         ## 4. Evidence\n{}\n\n## 5. Verdict\n{}\n\n## 6. Delta\n{}\n",
         domain_final,
         final_depth,
         recheck,
@@ -371,9 +517,11 @@ pub fn cmd_distill(
         question,
         source,
         producer,
+        hypothesis_section,
         method_section,
         evidence_section,
-        failures_note
+        failures_note,
+        delta_section
     );
 
     let base = format!(

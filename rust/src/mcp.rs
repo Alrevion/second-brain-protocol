@@ -18,7 +18,7 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 
 fn tools() -> Value {
     let tools = vec![
-        ("ask", "Run the pull loop: HOT context -> retrieve -> L0 write-back or escalate with a run-log entry", json!({
+        ("ask", "Run the pull loop: HOT context -> retrieve -> L0 write-back or escalate with a run-log entry. On escalate the result includes a code-gated loop session ask-<id> and the next stage command (REGULATOR -> GATHER -> VERIFY -> DISTILL -> WRITE-BACK via `run` with ask/stage/result).", json!({
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
@@ -112,11 +112,14 @@ fn tools() -> Value {
                            "domain": {"type": "string"}, "depth": {"type": "string"}},
             "required": ["seed", "question"]
         })),
-        ("run", "File a declared-depth run-log entry for L1+ answers", json!({
+        ("run", "File a declared-depth run-log entry for L1+ answers, or advance a code-gated loop session: pass ask + stage + result (and refs) to record REGULATOR/GATHER/VERIFY/DISTILL/WRITE-BACK; out-of-order stages are refused.", json!({
             "type": "object",
             "properties": {"depth": {"type": "string", "enum": ["L1", "L2", "L3", "L4"]},
-                           "question": {"type": "string"}, "refs": {"type": "string"}},
-            "required": ["depth", "question"]
+                           "question": {"type": "string"}, "refs": {"type": "string"},
+                           "ask": {"type": "integer", "description": "loop session id from an escalated ask (ask-<id>)"},
+                           "stage": {"type": "string", "enum": ["regulator", "gather", "verify", "distill", "write-back"]},
+                           "result": {"type": "string", "description": "stage evidence: ceiling+why / sources / decisive outcome / draft / filed atom"}},
+            "required": []
         })),
         ("registry", "Materialized view: method -> verdict -> protocol, for a domain", json!({
             "type": "object",
@@ -141,7 +144,8 @@ fn tools() -> Value {
                 "run": {"type": "integer", "description": "run-log id (default: last)"},
                 "file": {"type": "string", "description": "trajectory file, vault-relative"},
                 "plugin": {"type": "string", "description": "distiller preset name"},
-                "domain": {"type": "string"}
+                "domain": {"type": "string"},
+                "ask": {"type": "integer", "description": "loop session id; requires the session to have reached the DISTILL stage"}
             },
             "required": []
         })),
@@ -381,7 +385,13 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
                 s("depth")
             },
         ),
-        "run" => search::run(root, &s("depth"), &s("question"), &s("refs")),
+        "run" => {
+            if let Some(ask_id) = args.get("ask").and_then(Value::as_i64) {
+                facade::advance(root, ask_id, &s("stage"), &s("result"), &s("refs"))
+            } else {
+                search::run(root, &s("depth"), &s("question"), &s("refs"))
+            }
+        }
         "registry" => search::registry(root, &s("domain"), None),
         "audit" => Ok(crate::audit::cmd_audit(
             root,
@@ -416,6 +426,7 @@ fn call_tool(root: &Path, name: &str, args: &Map<String, Value>) -> Result<Strin
             args.get("domain").and_then(Value::as_str),
             "",
             &cfg.default_depth_promote,
+            args.get("ask").and_then(Value::as_i64),
         ),
         "index" => {
             let embed = args.get("embed").and_then(Value::as_bool).unwrap_or(false);

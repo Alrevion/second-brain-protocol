@@ -1,4 +1,5 @@
-//! The hostile pack — replays the 14 attacks from docs/DESIGN-JOURNAL.md §12.
+//! The hostile pack — replays the 14 attacks from docs/DESIGN-JOURNAL.md §12
+//! plus t15/t16 (env-bound applicability, grounded evidence).
 //! Every attack that used to succeed against v0.3 prose must now be refused.
 
 mod common;
@@ -415,4 +416,62 @@ fn t14_shared_alias_is_flagged_never_auto_merged() {
         paths.contains(&"memory/crm/contact-ivan-petrov.md"),
         "{paths:?}"
     );
+}
+
+#[test]
+fn t15_env_bound_protocol_requires_supplied_env() {
+    let vault = Vault::new();
+    write(
+        &vault.path,
+        "memory/school-platforms/exp-env-bound-01.md",
+        "---\ntype: protocol\ndomain: school-platforms\ndate: 2026-12-20\ndepth: L2\n\
+           verdict: works\nconf: 0.8\nstability: env-bound\n\
+           env: {region: EU}\n---\n\n# Region-gated flow\n\n## 6. Verdict\nworks\n",
+    );
+    ok(run_sb(&["index", vault.s()]));
+    // omitted environment is never a match — not-supplied is a hard blocker
+    let res = run_sb(&["hit", "exp-env-bound-01", vault.s()]);
+    assert_eq!(res.status.code(), Some(1));
+    assert!(
+        stderr(&res).contains("env 'region=EU' not supplied"),
+        "{}",
+        stderr(&res)
+    );
+    // wrong environment is a drift blocker
+    let res = run_sb(&["hit", "exp-env-bound-01", "--env", "region=DE", vault.s()]);
+    assert_eq!(res.status.code(), Some(1));
+    assert!(
+        stderr(&res).contains("env drift: region"),
+        "{}",
+        stderr(&res)
+    );
+    // supplied and equal closes L0
+    let out = stdout(&ok(run_sb(&[
+        "hit",
+        "exp-env-bound-01",
+        "--env",
+        "region=EU",
+        vault.s(),
+    ])));
+    assert!(out.contains("hit: exp-env-bound-01 [verified]"), "{out}");
+}
+
+#[test]
+fn t16_self_asserted_evidence_and_default_mcp_confirm_are_refused() {
+    // Free self-asserted prose under `## Evidence` is not grounded evidence.
+    let atom = json!({"type": "protocol", "domain": "inbox", "cls": "verified"});
+    assert!(!sb::model::has_evidence(
+        &atom,
+        "## 4. Evidence\n\nI checked it and I am confident it works.\n"
+    ));
+    assert!(sb::model::has_evidence(
+        &atom,
+        "## 4. Evidence\n\n- command: `sb hook probe verify exp-x-01`\n- see https://example.com/run/1\n"
+    ));
+    assert!(sb::model::has_evidence(
+        &json!({"type": "protocol", "src": ["raw/email/2026-12-19-acme.md"]}),
+        ""
+    ));
+    // Default config never lets an MCP agent confirm on its own.
+    assert!(!sb::config::Config::default().mcp_allow_confirm);
 }

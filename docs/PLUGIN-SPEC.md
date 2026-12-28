@@ -108,8 +108,16 @@ Rules:
   on high-stakes tasks. `fail-open` means: fall back to core defaults with a warning. `intake`
   must be fail-open: a dead mailbox cannot stop the working memory.
 - `permissions`: required whenever `executes: true`. `network` (bool or host list), `shell`
-  (bool), `paths` (list). Declaration is mandatory now; sandbox enforcement is the M1 runtime's
-  job. A pack install must never mean "run unknown code with an unstated blast radius".
+  (bool), `paths` (list). Declaration is mandatory and enforced at spawn: the child env is an
+  allowlist (secrets, `HOME`, `SB_*` dropped) and on macOS hook scripts run under `sandbox-exec`
+  (writes denied outside `paths`, `$HOME` reads denied except the vault, network denied unless
+  `network: true`; host allowlists are enforced in-process by `http_post_json`). A pack install
+  must never mean "run unknown code with an unstated blast radius".
+- **Verifier receipt contract**: `sb hook <verifier-plugin> verify <atom-ref> [args…]` where the
+  plugin has `type: verifier` and `executes: true`. On exit 0 a receipt is written to
+  `.sb/state.db` (`verify_receipts`) binding the verifier name, exit code, output hash and the
+  atom's normalized content hash; `sb accept --confirm-verified` requires a matching passing
+  receipt from a verifier plugin that still exists. Any edit to the staged file invalidates it.
 - `emits`: required for `intake`/`distiller`; a subset of {seed, observed, commitment, synthesis}.
   `verified` is not representable — a plugin cannot mint a verdict.
 - `extraction`: required for `intake`. `local` runs extraction on this machine; `cloud` sends

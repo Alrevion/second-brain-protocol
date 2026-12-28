@@ -102,7 +102,13 @@ pub fn open_state(root: &Path) -> Connection {
             count INTEGER NOT NULL DEFAULT 0, last_used TEXT);
         CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT,
             depth TEXT, question TEXT, refs TEXT);
-        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);",
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS verify_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL, subject TEXT NOT NULL, content_hash TEXT NOT NULL,
+            verifier TEXT NOT NULL, exit_code INTEGER NOT NULL, output_sha256 TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS ask_sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT, question TEXT, depth TEXT, stage TEXT NOT NULL, ceiling TEXT,
+            data TEXT);",
     )
     .expect("schema state.db");
     conn

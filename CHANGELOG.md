@@ -4,6 +4,48 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.8] - 2026-12-28
+
+Gates over prompts hardening: default-safe MCP confirmation, grounded evidence,
+verifier receipts, code-gated loop stages, real sandbox containment, structured
+distillation, and the env-bound applicability fix.
+
+### Fixed
+- **Env-bound protocols no longer close L0 when the caller omits `--env`**
+  (`model::l0_blockers`): every pinned env key must be supplied AND equal, same contract as
+  declared `parameters`; missing keys are hard blockers (`env 'k=v' not supplied`), mismatches
+  stay `env drift: k`. (hostile t15)
+- `Config::default().mcp_allow_confirm` is now `false` — an MCP agent can never
+  self-confirm `verified`/`personal` atoms unless the vault owner opts in explicitly.
+- `model::has_evidence` now requires grounded evidence: frontmatter `src` or an
+  `## Evidence` block citing a URL, `[[atom]]`, vault path (`raw/…`), labelled reference
+  (`command:`/`verifier:`/`receipt:`/`src:`), or backticked artifact. Self-asserted prose alone
+  is refused.
+
+### Added
+- **Verification receipts** (`verify_receipts` in `.sb/state.db`): a successful
+  `sb hook <verifier-plugin> verify <atom-ref>` (exit 0, `type: verifier`) records a receipt
+  bound to the atom's normalized content hash. `sb accept --confirm-verified` now requires a
+  matching passing receipt from a verifier plugin that still exists; post-verify edits
+  invalidate it.
+- **Code-gated loop stages** (`ask_sessions` in `.sb/state.db`): on an L0 miss `facade::ask`
+  opens a loop session `ask-<id>` at stage REGULATOR and prints the next command. Stage
+  progression is enforced by code via `sb run --ask <id> --stage <stage> --result "…"`
+  (and MCP `run` with `ask`/`stage`/`result`): REGULATOR (must declare L1–L4 + why) →
+  GATHER (must cite a source) → VERIFY (must record works/fails/partial) → DISTILL →
+  WRITE-BACK (must reference a filed atom). `sb distill --ask <id>` refuses until VERIFY is
+  recorded.
+- **OS-level sandbox** (macOS `sandbox-exec`): hook processes now run under an SBPL profile that
+  denies writes outside declared `permissions.paths`, hides `$HOME` except the vault, and fails
+  closed on network unless `permissions.network: true`. Plugin env is scrubbed to an allowlist
+  (`PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, Windows basics) — all secrets, `HOME`
+  and `SB_*` state are dropped instead of a 3-key denylist.
+- **Structured distillation**: the core distiller parses headings and markers into `## 2.
+  Hypothesis & falsification`, method steps, evidence, observed verdict signals, failures, and
+  `## 6. Delta`; numeric-signal summary added.
+- `rust/tests/v048.rs` (receipts, loop stages, sandbox containment, structured distillation)
+  and hostile t15/t16.
+
 ## [0.4.7] - 2026-12-22
 
 Hardened plugin ecosystem: `sb plugins publish`, `<owner>/<id>` namespaces, multi-registry

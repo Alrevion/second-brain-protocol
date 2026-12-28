@@ -2,8 +2,242 @@
 
 use crate::model;
 use crate::search::{self, SearchOpts};
+use crate::store::open_state;
+use rusqlite::params;
 use serde_json::{Map, Value};
 use std::path::Path;
+
+/// Code-gated loop stages after an L0 miss (MANIFESTO §3.2).
+pub const LOOP_STAGES: [&str; 5] = ["regulator", "gather", "verify", "distill", "write-back"];
+
+fn normalize_stage(stage: &str) -> Option<String> {
+    let low = stage.trim().to_ascii_lowercase();
+    let canon = match low.as_str() {
+        "regulator" | "regulate" | "ceiling" => "regulator",
+        "gather" => "gather",
+        "verify" => "verify",
+        "distill" => "distill",
+        "write-back" | "writeback" | "write_back" => "write-back",
+        _ => return None,
+    };
+    Some(canon.to_string())
+}
+
+fn start_loop_session(root: &Path, question: &str, depth: &str) -> Result<i64, String> {
+    let state = open_state(root);
+    state
+        .execute(
+            "INSERT INTO ask_sessions(ts, question, depth, stage, ceiling, data) \
+             VALUES (?1,?2,?3,'regulator','','')",
+            params![crate::util::today_iso(), question, depth],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(state.last_insert_rowid())
+}
+
+fn atom_ref_exists(root: &Path, reference: &str) -> bool {
+    let stem = reference.trim().trim_end_matches(".md");
+    if stem.is_empty() {
+        return false;
+    }
+    let mut found = false;
+    for sub in ["memory", "staging"] {
+        let dir = root.join(sub);
+        if !dir.is_dir() {
+            continue;
+        }
+        model::walk_all(&dir, &mut |p| {
+            if found {
+                return;
+            }
+            if p.extension().map(|e| e == "md").unwrap_or(false) {
+                let fstem = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if fstem == stem {
+                    found = true;
+                }
+            }
+        });
+    }
+    found
+}
+
+/// Current stage of a loop session (`regulator` | `gather` | `verify` |
+/// `distill` | `write-back` | `done`).
+pub fn loop_stage(root: &Path, ask_id: i64) -> Result<String, String> {
+    let state = open_state(root);
+    state
+        .query_row(
+            "SELECT stage FROM ask_sessions WHERE id=?1",
+            params![ask_id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| {
+            format!(
+                "no ask session ask-{} — start from an escalated `ask`",
+                ask_id
+            )
+        })
+}
+
+/// Advance an escalated loop one code-gated stage. Each stage demands its
+/// evidence in `result` (and/or `refs`) before the next stage unlocks.
+pub fn advance(
+    root: &Path,
+    ask_id: i64,
+    stage: &str,
+    result: &str,
+    refs: &str,
+) -> Result<String, String> {
+    let want = normalize_stage(stage).ok_or_else(|| {
+        format!(
+            "unknown loop stage '{}' (expected one of: {})",
+            stage,
+            LOOP_STAGES.join(" | ")
+        )
+    })?;
+    if result.trim().is_empty() {
+        return Err(format!(
+            "refused: stage '{}' requires a non-empty --result describing what was done",
+            want
+        ));
+    }
+    let state = open_state(root);
+    let row: Option<(String, String, String)> = state
+        .query_row(
+            "SELECT stage, depth, ceiling FROM ask_sessions WHERE id=?1",
+            params![ask_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok();
+    let Some((current, depth, _ceiling)) = row else {
+        return Err(format!(
+            "no ask session ask-{} — start from an escalated `ask`",
+            ask_id
+        ));
+    };
+    if current == "done" {
+        return Err(format!("ask-{} is already closed (stage done)", ask_id));
+    }
+    if current != want {
+        return Err(format!(
+            "refused: ask-{} is at stage '{}' — next required stage is '{}' (cannot run '{}' yet)",
+            ask_id, current, current, want
+        ));
+    }
+    let lower = result.to_ascii_lowercase();
+    let mut ceiling = String::new();
+    match want.as_str() {
+        "regulator" => {
+            let picked = ["l1", "l2", "l3", "l4"]
+                .iter()
+                .find(|l| lower.contains(*l))
+                .copied();
+            let Some(c) = picked else {
+                return Err(
+                    "refused: REGULATOR must declare a ceiling (L1 | L2 | L3 | L4) plus why \
+                     in --result"
+                        .into(),
+                );
+            };
+            let why = result
+                .split_once(':')
+                .map(|(_, r)| r.trim().len())
+                .unwrap_or(result.trim().len());
+            if why < 4 {
+                return Err(
+                    "refused: REGULATOR must state why the ceiling was chosen (ceiling L2: <why>)"
+                        .into(),
+                );
+            }
+            ceiling = c.to_ascii_uppercase();
+        }
+        "gather" => {
+            let has_source = !refs.trim().is_empty()
+                || result.contains("http://")
+                || result.contains("https://")
+                || result.contains("raw/")
+                || result.contains("[[")
+                || result.to_ascii_lowercase().contains("src:");
+            if !has_source {
+                return Err(
+                    "refused: GATHER must record at least one source (--refs, URL, raw/ path, \
+                     or [[atom]])"
+                        .into(),
+                );
+            }
+        }
+        "verify" => {
+            if !(lower.contains("works") || lower.contains("fails") || lower.contains("partial")) {
+                return Err(
+                    "refused: VERIFY must record a decisive test outcome (works | fails | \
+                     partial) in --result"
+                        .into(),
+                );
+            }
+        }
+        "distill" => {
+            if result.trim().len() < 4 {
+                return Err("refused: DISTILL must describe the distilled draft".into());
+            }
+        }
+        "write-back" => {
+            let ref_ok = !refs.trim().is_empty()
+                && refs
+                    .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                    .any(|r| atom_ref_exists(root, r));
+            if !ref_ok {
+                return Err(
+                    "refused: WRITE-BACK must reference a filed atom (--refs <atom-id>) that \
+                     exists under memory/ or staging/"
+                        .into(),
+                );
+            }
+        }
+        _ => {}
+    }
+    let next = match want.as_str() {
+        "regulator" => "gather",
+        "gather" => "verify",
+        "verify" => "distill",
+        "distill" => "write-back",
+        _ => "done",
+    };
+    state
+        .execute(
+            "UPDATE ask_sessions SET stage=?1, ceiling=CASE WHEN ?2<>'' THEN ?2 ELSE ceiling \
+             END, data=?3 WHERE id=?4",
+            params![
+                next,
+                ceiling,
+                format!("{}: {}", want, result.trim()),
+                ask_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    let recorded = if ceiling.is_empty() {
+        want.to_ascii_uppercase()
+    } else {
+        format!("{} (ceiling {})", want.to_ascii_uppercase(), ceiling)
+    };
+    if next == "done" {
+        Ok(format!(
+            "ask-{}: {} recorded (depth {}) -> DONE — cite the filed atom in the answer trail",
+            ask_id, recorded, depth
+        ))
+    } else {
+        Ok(format!(
+            "ask-{}: {} recorded -> next stage: {} — run `sb run --ask {} --stage {} --result \"...\"`",
+            ask_id,
+            recorded,
+            next.to_ascii_uppercase(),
+            ask_id,
+            next
+        ))
+    }
+}
 
 const HOT_GLOBAL_LIMIT: usize = 2200;
 
@@ -177,6 +411,14 @@ pub fn ask(root: &Path, question: &str, opts: &AskOpts) -> String {
         opts.depth
     ));
     lines.push(receipt);
+    match start_loop_session(root, question, &opts.depth) {
+        Ok(id) => lines.push(format!(
+            "loop: ask-{} created at stage REGULATOR (code-gated) — declare the ceiling: \
+             sb run --ask {} --stage regulator --result \"ceiling L2: <why>\"",
+            id, id
+        )),
+        Err(e) => lines.push(format!("loop: could not open ask session ({})", e)),
+    }
     if !results.is_empty() {
         lines.push("closest memory (why it cannot close L0):".to_string());
         for (_, atom, _flags, title, _path) in results.iter().take(3) {

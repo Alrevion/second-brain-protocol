@@ -783,23 +783,32 @@ pub fn l0_blockers(
     {
         blockers.push(format!("expired on {}", recheck));
     }
-    if stability == "env-bound" && !env.is_empty() {
+    if stability == "env-bound" {
+        // Same contract as declared `parameters`: every pinned env key must be
+        // supplied AND equal. Omitting the environment (or a key) is not a
+        // match — it is an unverified applicability claim, i.e. a hard blocker.
         let fingerprint = atom
             .get("env")
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        let drift: Vec<String> = fingerprint
-            .iter()
-            .filter(|(k, fv)| {
-                env.get(*k)
-                    .map(|ev| json_str(ev) != json_str(fv))
-                    .unwrap_or(false)
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
-        if !drift.is_empty() {
-            blockers.push(format!("env drift: {}", drift.join(", ")));
+        if fingerprint.is_empty() {
+            blockers.push("env-bound atom declares no env fingerprint".into());
+        } else {
+            let mut drift: Vec<String> = Vec::new();
+            for (key, fv) in &fingerprint {
+                match env.get(key).filter(|ev| !ev.is_null()) {
+                    None => blockers.push(format!("env '{}={}' not supplied", key, json_str(fv))),
+                    Some(ev) => {
+                        if json_str(ev) != json_str(fv) {
+                            drift.push(key.clone());
+                        }
+                    }
+                }
+            }
+            if !drift.is_empty() {
+                blockers.push(format!("env drift: {}", drift.join(", ")));
+            }
         }
     }
     if let Some(parameters) = atom.get("parameters").and_then(Value::as_object) {
@@ -850,8 +859,52 @@ pub fn needs_human_confirmation(atom: &Value) -> bool {
         || scope == "private"
 }
 
-/// True if the atom cites provenance in frontmatter `src` or has non-empty
-/// non-comment content under an `## Evidence` / `## N. Evidence` heading.
+/// True if a non-comment `## Evidence` block cites something checkable: a URL,
+/// a wiki link, a vault path (`raw/…`, `memory/…`), a labelled reference
+/// (`src:`, `command:`, `verifier:`, `receipt:`), or a backticked artifact.
+/// Free self-asserted prose ("I checked it") does not count.
+fn evidence_is_grounded(text: &str) -> bool {
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.contains("http://") || t.contains("https://") || t.contains("[[") {
+            return true;
+        }
+        let low = t.to_ascii_lowercase();
+        if low.contains("raw/")
+            || low.contains("memory/")
+            || low.contains("staging/")
+            || low.contains("src:")
+            || low.contains("source:")
+            || low.contains("verifier:")
+            || low.contains("receipt:")
+            || low.contains("command:")
+        {
+            return true;
+        }
+        let mut rest = t;
+        while let Some(s) = rest.find('`') {
+            let after = &rest[s + 1..];
+            match after.find('`') {
+                Some(e) => {
+                    let inner = &after[..e];
+                    if inner.contains('/') || inner.contains('.') || inner.contains(' ') {
+                        return true;
+                    }
+                    rest = &after[e + 1..];
+                }
+                None => break,
+            }
+        }
+    }
+    false
+}
+
+/// True if the atom cites provenance in frontmatter `src` or has a grounded
+/// (non-comment, citable) `## Evidence` / `## N. Evidence` block.
+/// Plain self-asserted prose is not evidence.
 pub fn has_evidence(atom: &Value, body: &str) -> bool {
     if !as_list(atom.get("src")).is_empty() {
         return true;
@@ -894,5 +947,5 @@ pub fn has_evidence(atom: &Value, body: &str) -> bool {
         }
     }
     cleaned.push_str(rest);
-    !cleaned.trim().is_empty()
+    evidence_is_grounded(&cleaned)
 }
