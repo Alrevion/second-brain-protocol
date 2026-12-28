@@ -348,7 +348,12 @@ by code:
    through `sb run --ask <id> --stage <stage> --result "…"` (CLI or MCP `run`). Out-of-order
    stages, a REGULATOR without an L1–L4 ceiling + why, a GATHER without a source, a VERIFY without
    a decisive outcome, a WRITE-BACK without a filed atom, and `sb distill --ask <id>` before
-   VERIFY are all refused by code.
+   VERIFY are all refused by code. ABANDON (`sb run --ask <id> --stage abandon`) closes a loop
+   that will not be finished — no dummy stages — and an abandoned session never gates
+   `sb distill` again. ABANDON is deliberately agent-reachable through MCP: distill only stages an
+   unverified draft (verdict unresolved, producer-marked), and the unbypassable gate for
+   `verified` is accept — verifier receipts, domain `verifier:` pins, and
+   `mcp_allow_confirm: false`.
 3c. **Hook containment** — verifier/hook scripts run with an allowlisted env (all secrets, `HOME`
    and `SB_*` dropped) and, on macOS, under `sandbox-exec`: writes denied outside declared
    `permissions.paths`, `$HOME` reads denied except the vault, network denied unless
