@@ -383,6 +383,26 @@ pub fn card_problems(card: &Value) -> Vec<String> {
             }
         }
     }
+    if let Some(vf) = card.get("verifier") {
+        if !vf.is_null() {
+            let ok = vf
+                .as_str()
+                .map(|s| {
+                    let name = s.trim();
+                    !name.is_empty()
+                        && !name.contains('/')
+                        && !name.contains('\\')
+                        && !name.chars().any(char::is_whitespace)
+                })
+                .unwrap_or(false);
+            if !ok {
+                problems.push(
+                    "card verifier must be a single verifier-plugin name (no paths, no whitespace)"
+                        .into(),
+                );
+            }
+        }
+    }
     if let Some(sources) = card.get("trusted_sources").and_then(Value::as_array) {
         for source in sources {
             let ok = source.is_object()
@@ -859,6 +879,18 @@ pub fn needs_human_confirmation(atom: &Value) -> bool {
         || scope == "private"
 }
 
+/// True if a backticked span names a concrete artifact: a path (contains /),
+/// a file/domain token with a dot and no spaces, or this CLI invoked by name
+/// (`sb hook … verify …`). Free prose in backticks ("`I checked it`") does not
+/// count as evidence.
+fn backticked_artifact(inner: &str) -> bool {
+    let t = inner.trim();
+    if t.is_empty() {
+        return false;
+    }
+    t.contains('/') || (t.contains('.') && !t.contains(' ')) || t.starts_with("sb ")
+}
+
 /// True if a non-comment `## Evidence` block cites something checkable: a URL,
 /// a wiki link, a vault path (`raw/…`, `memory/…`), a labelled reference
 /// (`src:`, `command:`, `verifier:`, `receipt:`), or a backticked artifact.
@@ -889,8 +921,7 @@ fn evidence_is_grounded(text: &str) -> bool {
             let after = &rest[s + 1..];
             match after.find('`') {
                 Some(e) => {
-                    let inner = &after[..e];
-                    if inner.contains('/') || inner.contains('.') || inner.contains(' ') {
+                    if backticked_artifact(&after[..e]) {
                         return true;
                     }
                     rest = &after[e + 1..];

@@ -60,7 +60,15 @@ jobs:
 
           if gh release download "$TAG" --pattern SHA256SUMS.txt --dir dist 2>/dev/null; then
             cd dist
-            sha256sum sb-aarch64-apple-darwin sb-x86_64-apple-darwin >> SHA256SUMS.txt
+            # Drop stale macOS entries before appending, so reruns never
+            # accumulate duplicate lines in the checksums file.
+            grep -v -e '  sb-aarch64-apple-darwin$' \
+                    -e '  sb-x86_64-apple-darwin$' \
+                    SHA256SUMS.txt > SHA256SUMS.keep || true
+            { cat SHA256SUMS.keep 2>/dev/null || true;
+              sha256sum sb-aarch64-apple-darwin sb-x86_64-apple-darwin; \
+            } > SHA256SUMS.txt
+            rm -f SHA256SUMS.keep
           else
             cd dist
             sha256sum sb-aarch64-apple-darwin sb-x86_64-apple-darwin > SHA256SUMS.txt

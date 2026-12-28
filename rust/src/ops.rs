@@ -306,8 +306,11 @@ fn type_prefix(ty: &str) -> &str {
 
 /// True if `.sb/state.db` holds a passing (`exit_code = 0`) verification
 /// receipt for this exact content hash, issued by a verifier plugin that still
-/// exists and declares `executes: true`.
-pub fn has_passing_receipt(root: &Path, content_hash: &str) -> bool {
+/// exists and declares `executes: true`. When `required` names a verifier (the
+/// domain card's `verifier:` pin), only receipts from that exact plugin count —
+/// a lightweight verifier from another domain cannot launder an atom through
+/// the accept gate.
+pub fn has_passing_receipt(root: &Path, content_hash: &str, required: Option<&str>) -> bool {
     let state = crate::store::open_state(root);
     let Ok(mut stmt) = state.prepare(
         "SELECT verifier FROM verify_receipts WHERE content_hash=?1 AND exit_code=0 \
@@ -319,9 +322,14 @@ pub fn has_passing_receipt(root: &Path, content_hash: &str) -> bool {
         .query_map([content_hash], |r| r.get::<_, String>(0))
         .map(|it| it.filter_map(Result::ok).collect())
         .unwrap_or_default();
-    names
-        .iter()
-        .any(|name| crate::sandbox::verifier_exists(root, name))
+    names.iter().any(|name| {
+        if let Some(want) = required {
+            if name != want {
+                return false;
+            }
+        }
+        crate::sandbox::verifier_exists(root, name)
+    })
 }
 
 fn check_accept_gates(
@@ -1005,13 +1013,34 @@ pub fn cmd_accept(
     }
     let cls = model::get_string(&atom, "cls");
     check_accept_gates(&atom, &body, confirm_verified, confirm_personal)?;
-    if cls == "verified" && !has_passing_receipt(root, &crate::util::content_hash(&text)) {
-        return Err(
-            "refused: cls: verified requires a passing verifier receipt — run \
-             `sb hook <verifier-plugin> verify <staged-ref>` (exit 0) against this exact \
-             staged content, then retry accept"
+    // The destination domain can pin the only verifier whose receipts it
+    // accepts (`verifier:` in plugins/domains/<domain>/card.md). Without a pin,
+    // any installed verifier plugin may issue the receipt.
+    let required_verifier = if cls == "verified" {
+        reg.card_by_domain
+            .get(&target_domain)
+            .and_then(|card| card.get("verifier"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    if cls == "verified"
+        && !has_passing_receipt(root, &crate::util::content_hash(&text), required_verifier)
+    {
+        return Err(match required_verifier {
+            Some(name) => format!(
+                "refused: cls: verified in domain '{}' requires a passing receipt from its \
+                 pinned verifier '{}' — run `sb hook {} verify <staged-ref>` (exit 0) against \
+                 this exact staged content, then retry accept",
+                target_domain, name, name
+            ),
+            None => "refused: cls: verified requires a passing verifier receipt — run \
+                     `sb hook <verifier-plugin> verify <staged-ref>` (exit 0) against this exact \
+                     staged content, then retry accept"
                 .into(),
-        );
+        });
     }
 
     let new_id = model::get_string(&atom, "id");

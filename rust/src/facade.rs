@@ -5,7 +5,7 @@ use crate::search::{self, SearchOpts};
 use crate::store::open_state;
 use rusqlite::params;
 use serde_json::{Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Code-gated loop stages after an L0 miss (MANIFESTO §3.2).
 pub const LOOP_STAGES: [&str; 5] = ["regulator", "gather", "verify", "distill", "write-back"];
@@ -25,29 +25,35 @@ fn normalize_stage(stage: &str) -> Option<String> {
 
 fn start_loop_session(root: &Path, question: &str, depth: &str) -> Result<i64, String> {
     let state = open_state(root);
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     state
         .execute(
-            "INSERT INTO ask_sessions(ts, question, depth, stage, ceiling, data) \
-             VALUES (?1,?2,?3,'regulator','','')",
-            params![crate::util::today_iso(), question, depth],
+            "INSERT INTO ask_sessions(ts, question, depth, stage, ceiling, data, started_unix) \
+             VALUES (?1,?2,?3,'regulator','','',?4)",
+            params![crate::util::today_iso(), question, depth, started],
         )
         .map_err(|e| e.to_string())?;
     Ok(state.last_insert_rowid())
 }
 
-fn atom_ref_exists(root: &Path, reference: &str) -> bool {
+/// Resolve a write-back reference to the actual atom file under memory/ or
+/// staging/ (stem, with or without .md).
+fn atom_ref_path(root: &Path, reference: &str) -> Option<PathBuf> {
     let stem = reference.trim().trim_end_matches(".md");
     if stem.is_empty() {
-        return false;
+        return None;
     }
-    let mut found = false;
+    let mut found: Option<PathBuf> = None;
     for sub in ["memory", "staging"] {
         let dir = root.join(sub);
         if !dir.is_dir() {
             continue;
         }
         model::walk_all(&dir, &mut |p| {
-            if found {
+            if found.is_some() {
                 return;
             }
             if p.extension().map(|e| e == "md").unwrap_or(false) {
@@ -56,12 +62,19 @@ fn atom_ref_exists(root: &Path, reference: &str) -> bool {
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
                 if fstem == stem {
-                    found = true;
+                    found = Some(p.to_path_buf());
                 }
             }
         });
+        if found.is_some() {
+            break;
+        }
     }
     found
+}
+
+fn atom_ref_exists(root: &Path, reference: &str) -> bool {
+    atom_ref_path(root, reference).is_some()
 }
 
 /// Current stage of a loop session (`regulator` | `gather` | `verify` |
@@ -177,6 +190,56 @@ pub fn advance(
                         .into(),
                 );
             }
+            // Reality check 1: any atom cited in --refs (staging/ or memory/)
+            // must carry a passing verifier receipt — citing an unverified
+            // atom does not make the outcome tested. Raw sources are exempt:
+            // receipts bind to atoms, not to raw material.
+            let ref_tokens: Vec<&str> = refs
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .collect();
+            let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            for token in &ref_tokens {
+                if let Some(path) = crate::sandbox::resolve_verify_target(root, token) {
+                    let is_atom = path
+                        .strip_prefix(&canon_root)
+                        .ok()
+                        .and_then(|rel| rel.components().next())
+                        .map(|c| matches!(c.as_os_str().to_str(), Some("staging") | Some("memory")))
+                        .unwrap_or(false);
+                    if !is_atom {
+                        continue;
+                    }
+                    let hash = std::fs::read_to_string(&path)
+                        .map(|t| crate::util::content_hash(&t))
+                        .unwrap_or_default();
+                    if hash.is_empty() || !crate::ops::has_passing_receipt(root, &hash, None) {
+                        return Err(format!(
+                            "refused: VERIFY cites '{}' but no passing verifier receipt exists \
+                             for its current content — run `sb hook <verifier> verify {}` first",
+                            token, token
+                        ));
+                    }
+                }
+            }
+            // Reality check 2: bare prose is not a test — cite what was
+            // checked (an artifact in --refs, a URL, a raw/ path, a receipt).
+            let has_artifact = !ref_tokens.is_empty()
+                || result.contains("http://")
+                || result.contains("https://")
+                || result.contains("raw/")
+                || result.contains("[[")
+                || lower.contains("receipt:")
+                || lower.contains("verifier:")
+                || lower.contains("command:");
+            if !has_artifact {
+                return Err(
+                    "refused: VERIFY must cite what was checked (--refs <artifact-or-atom>, a \
+                     URL, a raw/ path, or a verifier receipt)"
+                        .into(),
+                );
+            }
         }
         "distill" => {
             if result.trim().len() < 4 {
@@ -194,6 +257,45 @@ pub fn advance(
                      exists under memory/ or staging/"
                         .into(),
                 );
+            }
+            // Reality check: the referenced atom must be younger than the loop
+            // itself — an older memory record cannot be fed in as this loop's
+            // write-back.
+            let started: Option<i64> = state
+                .query_row(
+                    "SELECT started_unix FROM ask_sessions WHERE id=?1",
+                    params![ask_id],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(started) = started.filter(|s| *s > 0) {
+                for token in refs
+                    .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                {
+                    let Some(path) = atom_ref_path(root, token) else {
+                        continue;
+                    };
+                    let mtime = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| {
+                            t.duration_since(std::time::UNIX_EPOCH)
+                                .ok()
+                                .map(|d| d.as_secs() as i64)
+                        });
+                    if let Some(mtime) = mtime {
+                        if mtime < started {
+                            return Err(format!(
+                                "refused: WRITE-BACK atom '{}' predates ask-{} — file the atom \
+                                 this loop produced (capture/put + accept), not an older memory \
+                                 record",
+                                token, ask_id
+                            ));
+                        }
+                    }
+                }
             }
         }
         _ => {}

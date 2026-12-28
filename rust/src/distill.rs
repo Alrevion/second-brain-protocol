@@ -379,7 +379,22 @@ pub fn cmd_distill(
     depth: &str,
     ask_id: Option<i64>,
 ) -> Result<String, String> {
-    if let Some(aid) = ask_id {
+    // Stage gate: explicit --ask binds to that session; without one, bind to
+    // the newest still-open loop so omitting --ask cannot bypass the gate.
+    let bound_ask = match ask_id {
+        Some(aid) => Some(aid),
+        None => {
+            let state = open_state(root);
+            state
+                .query_row(
+                    "SELECT id FROM ask_sessions WHERE stage<>'done' ORDER BY id DESC LIMIT 1",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .ok()
+        }
+    };
+    if let Some(aid) = bound_ask {
         let stage = crate::facade::loop_stage(root, aid)?;
         if !matches!(stage.as_str(), "distill" | "write-back" | "done") {
             return Err(format!(

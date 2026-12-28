@@ -23,4 +23,4 @@ pub mod update;
 pub mod util;
 pub mod verify;
 
-pub const VERSION: &str = "0.4.8";
+pub const VERSION: &str = "0.4.9";

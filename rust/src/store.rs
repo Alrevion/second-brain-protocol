@@ -108,9 +108,28 @@ pub fn open_state(root: &Path) -> Connection {
             verifier TEXT NOT NULL, exit_code INTEGER NOT NULL, output_sha256 TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS ask_sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,
             ts TEXT, question TEXT, depth TEXT, stage TEXT NOT NULL, ceiling TEXT,
-            data TEXT);",
+            data TEXT, started_unix INTEGER);",
     )
     .expect("schema state.db");
+    // Migration: state.db files created before the write-back freshness gate
+    // lack the started_unix column (older sessions keep NULL and skip the
+    // mtime check).
+    let has_started_col: bool = conn
+        .prepare("PRAGMA table_info(ask_sessions)")
+        .ok()
+        .and_then(|mut stmt| {
+            let cols: Vec<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))
+                .ok()?
+                .filter_map(Result::ok)
+                .collect();
+            Some(cols.iter().any(|c| c == "started_unix"))
+        })
+        .unwrap_or(true);
+    if !has_started_col {
+        conn.execute_batch("ALTER TABLE ask_sessions ADD COLUMN started_unix INTEGER")
+            .expect("migrate ask_sessions");
+    }
     conn
 }
 

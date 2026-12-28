@@ -248,16 +248,35 @@ impl Sandbox {
         }
         p.push_str("(allow file-write* (literal \"/dev/null\"))\n");
         if let Ok(home) = std::env::var("HOME") {
-            let home_path = PathBuf::from(&home);
-            if !home.is_empty() && root.starts_with(&home_path) && root != home_path {
-                p.push_str(&format!(
-                    "(deny file-read* (subpath \"{}\"))\n",
-                    sbpl_escape(&home)
-                ));
-                p.push_str(&format!(
-                    "(allow file-read* (subpath \"{}\"))\n",
-                    sbpl_escape(&root.to_string_lossy())
-                ));
+            if !home.is_empty() {
+                // Canonicalize home the same way as root so symlink aliasing
+                // cannot make the deny rule miss its target.
+                let home_path = PathBuf::from(&home)
+                    .canonicalize()
+                    .unwrap_or_else(|_| PathBuf::from(&home));
+                if root != home_path {
+                    // The user's home stays hidden wherever the vault lives:
+                    // deny home reads first, then re-allow the vault subtree
+                    // (and only the vault) when it sits inside home. A vault
+                    // outside home gets the deny with no carve-out, so ~/.ssh
+                    // or ~/.aws are invisible to plugin code either way.
+                    p.push_str(&format!(
+                        "(deny file-read* (subpath \"{}\"))\n",
+                        sbpl_escape(&home_path.to_string_lossy())
+                    ));
+                    if home != home_path.to_string_lossy() {
+                        p.push_str(&format!(
+                            "(deny file-read* (subpath \"{}\"))\n",
+                            sbpl_escape(&home)
+                        ));
+                    }
+                    if root.starts_with(&home_path) {
+                        p.push_str(&format!(
+                            "(allow file-read* (subpath \"{}\"))\n",
+                            sbpl_escape(&root.to_string_lossy())
+                        ));
+                    }
+                }
             }
         }
         if self.net_hosts.is_some() {
@@ -391,6 +410,101 @@ fn sbpl_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod os_profile_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sandbox_for(root: &Path) -> Sandbox {
+        Sandbox::build(
+            root,
+            &json!({"network": false, "shell": true, "paths": ["raw/"]}),
+        )
+    }
+
+    fn home_path() -> Option<PathBuf> {
+        std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.is_empty())
+            .map(|h| {
+                PathBuf::from(&h)
+                    .canonicalize()
+                    .unwrap_or_else(|_| PathBuf::from(&h))
+            })
+    }
+
+    fn exec_available() -> bool {
+        Path::new("/usr/bin/sandbox-exec").is_file()
+    }
+
+    #[test]
+    fn home_is_denied_even_when_the_vault_lives_outside_home() {
+        if !exec_available() {
+            return;
+        }
+        let Some(home) = home_path() else { return };
+        // std::env::temp_dir() on macOS is /var/folders/… — outside $HOME.
+        let vault = std::env::temp_dir().join(format!("sb-osprof-out-{}", std::process::id()));
+        std::fs::create_dir_all(vault.join("raw")).unwrap();
+        let profile = sandbox_for(&vault).os_profile().unwrap();
+        assert!(
+            profile.contains(&format!(
+                "(deny file-read* (subpath \"{}\"))",
+                home.to_string_lossy()
+            )),
+            "profile must deny $HOME:\n{profile}"
+        );
+        assert!(
+            !profile.contains("(allow file-read*"),
+            "no vault carve-out when the vault is outside $HOME:\n{profile}"
+        );
+        std::fs::remove_dir_all(&vault).ok();
+    }
+
+    #[test]
+    fn vault_inside_home_is_reallowed_after_the_home_deny() {
+        if !exec_available() {
+            return;
+        }
+        let Some(home) = home_path() else { return };
+        let vault = home.join(format!(".sb-osprof-in-{}", std::process::id()));
+        std::fs::create_dir_all(&vault).unwrap();
+        let profile = sandbox_for(&vault).os_profile().unwrap();
+        let deny = format!("(deny file-read* (subpath \"{}\"))", home.to_string_lossy());
+        let allow = format!(
+            "(allow file-read* (subpath \"{}\"))",
+            vault.to_string_lossy()
+        );
+        assert!(
+            profile.contains(&deny),
+            "profile must deny $HOME:\n{profile}"
+        );
+        assert!(
+            profile.contains(&allow),
+            "profile must re-allow the vault subtree:\n{profile}"
+        );
+        // SBPL is last-match-wins: the allow must come after the deny.
+        assert!(
+            profile.find(&deny).unwrap() < profile.find(&allow).unwrap(),
+            "allow must follow deny:\n{profile}"
+        );
+        std::fs::remove_dir_all(&vault).ok();
+    }
+
+    #[test]
+    fn vault_equal_to_home_cannot_deny_home() {
+        if !exec_available() {
+            return;
+        }
+        let Some(home) = home_path() else { return };
+        let profile = sandbox_for(&home).os_profile().unwrap();
+        assert!(
+            !profile.contains("(deny file-read*"),
+            "a vault rooted at $HOME must not deny its own reads:\n{profile}"
+        );
+    }
+}
+
 /// True if a plugin named `name` of type `verifier` exists under `plugins/`.
 pub fn verifier_exists(root: &Path, name: &str) -> bool {
     let plugins = root.join("plugins");
@@ -418,7 +532,7 @@ pub fn verifier_exists(root: &Path, name: &str) -> bool {
 
 /// Resolve the atom file a `verify` hook was pointed at (path, staged or
 /// memory-relative reference, or bare id). Never escapes the vault.
-fn resolve_verify_target(root: &Path, target: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_verify_target(root: &Path, target: &str) -> Option<PathBuf> {
     let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let t = target.trim();
     if t.is_empty() {
@@ -574,6 +688,19 @@ pub fn cmd_hook(
     let guard = Sandbox::from_manifest(&manifest, root);
     let mut argv = vec![canon_exec.to_string_lossy().to_string()];
     argv.extend(extra.iter().cloned());
+    // Hash the verify target BEFORE the verifier runs: a receipt must be bound
+    // to the content the verifier actually saw. A hook with write access to
+    // staging/ must not be able to amend the atom mid-verification and still
+    // mint a receipt for the amended content.
+    let receipt_target = if hook == "verify" && model::get_string(&manifest, "type") == "verifier" {
+        extra.first().and_then(|t| resolve_verify_target(root, t))
+    } else {
+        None
+    };
+    let receipt_hash = receipt_target
+        .as_ref()
+        .and_then(|path| read_text(path).ok())
+        .map(|text| crate::util::content_hash(&text));
     let output = guard
         .spawn(&argv, cfg.hook_timeout_secs)
         .map_err(|e: SandboxViolation| e.0)?;
@@ -581,10 +708,14 @@ pub fn cmd_hook(
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let code = output.status.code().unwrap_or(1);
     if hook == "verify" && code == 0 && model::get_string(&manifest, "type") == "verifier" {
-        if let Some(target) = extra.first() {
-            if let Some(path) = resolve_verify_target(root, target) {
-                if let Ok(text) = read_text(&path) {
-                    let hash = crate::util::content_hash(&text);
+        if let (Some(path), Some(pre_hash)) = (receipt_target.as_ref(), receipt_hash) {
+            // Fail closed: no receipt when the target changed (or became
+            // unreadable) during the run — the verifier exit code cannot
+            // be trusted for content it may not have seen.
+            let post_hash = read_text(path).map(|t| crate::util::content_hash(&t));
+            match post_hash {
+                Ok(h) if h == pre_hash => {
+                    let target = extra.first().cloned().unwrap_or_default();
                     let out_hash =
                         crate::util::sha256_hex(format!("{}{}", stdout, stderr).as_bytes());
                     let state = crate::store::open_state(root);
@@ -594,15 +725,32 @@ pub fn cmd_hook(
                         rusqlite::params![
                             crate::util::today_iso(),
                             target,
-                            hash,
+                            pre_hash,
                             plugin_name,
                             code,
                             out_hash
                         ],
                     );
                 }
+                Ok(_) => {
+                    return Err(
+                        "refused: verify target changed while the verifier ran — no receipt \
+                         recorded (hash is taken before the hook starts and re-checked after \
+                         it exits)"
+                            .into(),
+                    );
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "refused: verify target unreadable after verification ({}) — no \
+                         receipt recorded",
+                        e
+                    ));
+                }
             }
         }
+        // Target did not resolve (or did not exist) before the run — there
+        // is no content the verifier could have checked, so no receipt.
     }
     Ok((format!("{}{}", stdout, stderr), code))
 }

@@ -225,12 +225,38 @@ fn loop_stages_are_code_gated() {
     );
     let err = facade::advance(&vault.path, 1, "verify", "not sure yet", "").unwrap_err();
     assert!(err.contains("decisive test outcome"), "{err}");
-    ok_advance(&vault.path, 1, "verify", "local probe works", "");
+    ok_advance(
+        &vault.path,
+        1,
+        "verify",
+        "local probe works",
+        "raw/email-2026-12-19-acme.md",
+    );
     ok_advance(&vault.path, 1, "distill", "draft staged", "");
     // WRITE-BACK must reference an atom that actually exists.
     let err = facade::advance(&vault.path, 1, "write-back", "filed", "exp-missing-99").unwrap_err();
     assert!(err.contains("filed atom"), "{err}");
-    ok_advance(&vault.path, 1, "write-back", "filed", "exp-eduportal-uz-01");
+    // ...and one younger than the loop itself: an older memory record is not a
+    // write-back (v0.4.9).
+    let old_atom = vault
+        .path
+        .join("memory/school-platforms/exp-eduportal-uz-01.md");
+    let f = fs::OpenOptions::new().write(true).open(&old_atom).unwrap();
+    f.set_times(
+        fs::FileTimes::new()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400)),
+    )
+    .unwrap();
+    let err =
+        facade::advance(&vault.path, 1, "write-back", "filed", "exp-eduportal-uz-01").unwrap_err();
+    assert!(err.contains("predates ask-1"), "{err}");
+    write(
+        &vault.path,
+        "memory/school-platforms/exp-loop-01.md",
+        "---\ntype: micro\ndomain: school-platforms\ndate: 2026-12-28\nstatus: open\n\
+         cls: observed\n---\n\n# Loop output\n\nFiled by the loop.\n",
+    );
+    ok_advance(&vault.path, 1, "write-back", "filed", "exp-loop-01");
     assert_eq!(
         query_db(&vault.path, "state.db", "SELECT stage FROM ask_sessions"),
         vec![vec!["done".to_string()]]

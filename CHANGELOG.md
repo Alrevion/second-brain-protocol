@@ -4,6 +4,40 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.9] - 2026-12-28
+
+Security-closing patch over the v0.4.8 gates: five bypass paths found in review
+are shut fail-closed.
+
+### Fixed
+- **`$HOME` is now denied even when the vault lives outside home**
+  (`sandbox::os_profile`): the macOS SBPL profile always emits
+  `deny file-read* (subpath $HOME)` unless the vault root *is* `$HOME`, and only
+  carves out `(allow file-read* (subpath vault))` when the vault sits inside
+  home. `$HOME` is canonicalized the same way as the vault root, so symlink
+  aliasing cannot dodge the deny. A plugin pointed at a `/tmp`/external-disk
+  vault can no longer read `~/.ssh` or `~/.aws`.
+- **Verifier receipts are bound to pre-run content** (`sandbox::cmd_hook`): the
+  verify-target hash is computed BEFORE the hook spawns and re-checked after it
+  exits. A verifier with write access to `staging/` that amends the atom
+  mid-verification now fails with `verify target changed while the verifier ran`
+  and records no receipt, instead of minting a PASSED receipt over amended
+  content.
+- **Domain cards can pin their verifier** (`verifier:` in
+  `plugins/domains/<domain>/card.md`): `accept` for `cls: verified` in that
+  domain only counts receipts issued by the pinned plugin — a lightweight
+  verifier from another domain can no longer launder an atom through the gate.
+- **Loop stages check reality, not wording** (`facade::advance`): VERIFY must
+  cite what was checked and every cited atom (staging/memory) must carry a
+  passing verifier receipt; WRITE-BACK refuses atoms older than the loop
+  (`started_unix` on `ask_sessions`, with automatic migration for existing
+  state files); `sb distill` without `--ask` auto-binds to the newest still-open
+  loop, so omitting `--ask` no longer bypasses the stage gate.
+- **Backticked prose is not evidence** (`model::has_evidence`): a backticked
+  span counts as grounded only when it names a concrete artifact — a path
+  (`/`), a dotted file/domain token without spaces, or an `sb …` invocation.
+  "`I checked it`" no longer passes the evidence gate.
+
 ## [0.4.8] - 2026-12-28
 
 Gates over prompts hardening: default-safe MCP confirmation, grounded evidence,
