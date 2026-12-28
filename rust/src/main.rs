@@ -442,7 +442,7 @@ fn run(cmd: String, rest: impl Iterator<Item = String>) {
         "run" => {
             if let Some(raw_ask) = args.value("ask") {
                 let Some(ask_id) = raw_ask.parse::<i64>().ok() else {
-                    fail("usage: sb run --ask <id> --stage <regulator|gather|verify|distill|write-back> --result \"...\" [--refs a b]");
+                    fail("usage: sb run --ask <id> --stage <regulator|gather|verify|distill|write-back|abandon> --result \"...\" [--refs a b]");
                 };
                 let stage = args.value("stage").unwrap_or_default();
                 let result = args.value("result").unwrap_or_default();

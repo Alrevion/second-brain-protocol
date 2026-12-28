@@ -4,6 +4,30 @@ All notable changes to the **SB — Second Brain Protocol** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.10] - 2026-12-29
+
+Follow-up patch over v0.4.9: one UX trap and two VERIFY-stage holes found in
+review.
+
+### Added
+- **`abandon` loop stage** (`sb run --ask <id> --stage abandon [--result "…"]`,
+  MCP `run` with `stage: "abandon"`): closes a loop that will not be finished —
+  no dummy stages needed. An abandoned session no longer gates `sb distill`
+  (auto-binding skips it), refuses further stage advances, and the distill
+  refusal message now points at the abandon escape hatch.
+
+### Fixed
+- **VERIFY can no longer be carried by a fabricated reference** (`facade::advance`):
+  every non-URL token in `--refs` must resolve to a real file or atom under the
+  vault — a made-up id is refused (`no such file or atom exists under the
+  vault`) instead of silently satisfying the artifact check. URLs count as
+  checkable external citations.
+- **VERIFY honors the domain card's `verifier:` pin**: a receipt for a cited
+  atom must come from the pinned verifier of the atom's own domain (same rule
+  `accept` enforces), not from any installed verifier.
+- **Docs**: `verifier:` documented in `templates/domain-card.md` and
+  `docs/PLUGIN-SPEC.md` (§5 domain cards).
+
 ## [0.4.9] - 2026-12-28
 
 Security-closing patch over the v0.4.8 gates: five bypass paths found in review

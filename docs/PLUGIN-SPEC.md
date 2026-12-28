@@ -144,6 +144,8 @@ default_depth: L2
 stability_default: volatile    # the default for protocols in this domain
 recheck_days: 90
 allow_invariant: false         # a card can forbid "this never rots"
+verifier: sanctions-probe      # optional: pin the ONLY verifier plugin whose receipts
+                               # this domain accepts (enforced at VERIFY and accept)
 applies_to: [sanctions, export-control, watchlist]
 trusted_sources:
   - {id: ofac-sdn, rank: 1, url: "https://ofac.treasury.gov/…"}
@@ -153,6 +155,12 @@ trusted_sources:
 `domains:` is how the indexer and `check` know which evidence contract governs a memory domain.
 Without it, a protocol has no stability default and no source hierarchy — `check` warns about a
 protocol whose domain has no card.
+
+`verifier:` (optional) pins the domain's evidence source of last resort: when set, a `cls:
+verified` atom in this domain is only accepted with a passing receipt from that exact verifier
+plugin — a receipt from any other installed verifier is ignored (`ops::has_passing_receipt`),
+and the loop's VERIFY stage enforces the same pin for cited atoms. Leave it unset to accept a
+receipt from any installed verifier.
 
 ## 6. Lifecycle and failure handling
 

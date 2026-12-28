@@ -112,12 +112,12 @@ fn tools() -> Value {
                            "domain": {"type": "string"}, "depth": {"type": "string"}},
             "required": ["seed", "question"]
         })),
-        ("run", "File a declared-depth run-log entry for L1+ answers, or advance a code-gated loop session: pass ask + stage + result (and refs) to record REGULATOR/GATHER/VERIFY/DISTILL/WRITE-BACK; out-of-order stages are refused.", json!({
+        ("run", "File a declared-depth run-log entry for L1+ answers, or advance a code-gated loop session: pass ask + stage + result (and refs) to record REGULATOR/GATHER/VERIFY/DISTILL/WRITE-BACK, or stage=abandon to close a loop you will not finish; out-of-order stages are refused.", json!({
             "type": "object",
             "properties": {"depth": {"type": "string", "enum": ["L1", "L2", "L3", "L4"]},
                            "question": {"type": "string"}, "refs": {"type": "string"},
                            "ask": {"type": "integer", "description": "loop session id from an escalated ask (ask-<id>)"},
-                           "stage": {"type": "string", "enum": ["regulator", "gather", "verify", "distill", "write-back"]},
+                           "stage": {"type": "string", "enum": ["regulator", "gather", "verify", "distill", "write-back", "abandon"]},
                            "result": {"type": "string", "description": "stage evidence: ceiling+why / sources / decisive outcome / draft / filed atom"}},
             "required": []
         })),

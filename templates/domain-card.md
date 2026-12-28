@@ -6,6 +6,8 @@ default_depth: L2            # depth this domain usually deserves
 stability_default: volatile  # default truth half-life in this domain
 recheck_days: 90             # suggested recheck interval (the atom stores a date)
 allow_invariant: true        # false = this domain may never declare "never rots"
+verifier:                    # optional: pin the ONLY verifier plugin whose receipts
+                             # this domain accepts (checked at VERIFY and accept)
 applies_to: []               # keywords/topics that route a question here
 trusted_sources: []          # [{id, rank, url}] — rank 1 = primary evidence
 ---

@@ -381,13 +381,15 @@ pub fn cmd_distill(
 ) -> Result<String, String> {
     // Stage gate: explicit --ask binds to that session; without one, bind to
     // the newest still-open loop so omitting --ask cannot bypass the gate.
+    // Abandoned loops are closed — they never gate distilling.
     let bound_ask = match ask_id {
         Some(aid) => Some(aid),
         None => {
             let state = open_state(root);
             state
                 .query_row(
-                    "SELECT id FROM ask_sessions WHERE stage<>'done' ORDER BY id DESC LIMIT 1",
+                    "SELECT id FROM ask_sessions WHERE stage NOT IN ('done','abandoned') \
+                     ORDER BY id DESC LIMIT 1",
                     [],
                     |r| r.get::<_, i64>(0),
                 )
@@ -396,11 +398,15 @@ pub fn cmd_distill(
     };
     if let Some(aid) = bound_ask {
         let stage = crate::facade::loop_stage(root, aid)?;
-        if !matches!(stage.as_str(), "distill" | "write-back" | "done") {
+        if !matches!(
+            stage.as_str(),
+            "distill" | "write-back" | "done" | "abandoned"
+        ) {
             return Err(format!(
                 "refused: ask-{} is at stage '{}' — complete REGULATOR → GATHER → VERIFY \
-                 (`sb run --ask {} --stage ...`) before distilling",
-                aid, stage, aid
+                 (`sb run --ask {} --stage ...`), or abandon the loop you will not finish \
+                 (`sb run --ask {} --stage abandon`) before distilling",
+                aid, stage, aid, aid
             ));
         }
     }

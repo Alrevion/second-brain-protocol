@@ -18,6 +18,9 @@ fn normalize_stage(stage: &str) -> Option<String> {
         "verify" => "verify",
         "distill" => "distill",
         "write-back" | "writeback" | "write_back" => "write-back",
+        // Terminal action: close a loop that will not be finished (no dummy
+        // stages needed, and `sb distill` stops being gated by it).
+        "abandon" | "abandoned" | "cancel" => "abandon",
         _ => return None,
     };
     Some(canon.to_string())
@@ -77,8 +80,27 @@ fn atom_ref_exists(root: &Path, reference: &str) -> bool {
     atom_ref_path(root, reference).is_some()
 }
 
+/// The domain card's `verifier:` pin for an atom file, if the atom declares a
+/// domain whose card pins one. The VERIFY stage honors the same pin `accept`
+/// does, so a receipt from a lightweight verifier in another domain cannot
+/// carry a loop stage for a pinned domain.
+fn domain_verifier_pin(root: &Path, atom_path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(atom_path).ok()?;
+    let (meta, _) = crate::frontmatter::parse(&text).ok()?;
+    let domain = model::get_str(&meta, "domain")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let reg = model::load(root);
+    let card = reg.card_by_domain.get(domain)?;
+    card.get("verifier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 /// Current stage of a loop session (`regulator` | `gather` | `verify` |
-/// `distill` | `write-back` | `done`).
+/// `distill` | `write-back` | `done` | `abandoned`).
 pub fn loop_stage(root: &Path, ask_id: i64) -> Result<String, String> {
     let state = open_state(root);
     state
@@ -106,17 +128,11 @@ pub fn advance(
 ) -> Result<String, String> {
     let want = normalize_stage(stage).ok_or_else(|| {
         format!(
-            "unknown loop stage '{}' (expected one of: {})",
+            "unknown loop stage '{}' (expected one of: {}, or 'abandon' to close the loop)",
             stage,
             LOOP_STAGES.join(" | ")
         )
     })?;
-    if result.trim().is_empty() {
-        return Err(format!(
-            "refused: stage '{}' requires a non-empty --result describing what was done",
-            want
-        ));
-    }
     let state = open_state(root);
     let row: Option<(String, String, String)> = state
         .query_row(
@@ -131,8 +147,43 @@ pub fn advance(
             ask_id
         ));
     };
-    if current == "done" {
-        return Err(format!("ask-{} is already closed (stage done)", ask_id));
+    // ABANDON closes a loop that will not be finished: no --result needed, no
+    // dummy stages, and the session stops gating `sb distill`.
+    if want == "abandon" {
+        if current == "done" || current == "abandoned" {
+            return Err(format!(
+                "ask-{} is already closed (stage {})",
+                ask_id, current
+            ));
+        }
+        let note = if result.trim().is_empty() {
+            "abandoned".to_string()
+        } else {
+            format!("abandoned: {}", result.trim())
+        };
+        state
+            .execute(
+                "UPDATE ask_sessions SET stage='abandoned', data=?1 WHERE id=?2",
+                params![note, ask_id],
+            )
+            .map_err(|e| e.to_string())?;
+        return Ok(format!(
+            "ask-{}: ABANDONED — the loop no longer gates `sb distill` (start a fresh \
+             `ask` to escalate again)",
+            ask_id
+        ));
+    }
+    if result.trim().is_empty() {
+        return Err(format!(
+            "refused: stage '{}' requires a non-empty --result describing what was done",
+            want
+        ));
+    }
+    if current == "done" || current == "abandoned" {
+        return Err(format!(
+            "ask-{} is already closed (stage {})",
+            ask_id, current
+        ));
     }
     if current != want {
         return Err(format!(
@@ -190,10 +241,12 @@ pub fn advance(
                         .into(),
                 );
             }
-            // Reality check 1: any atom cited in --refs (staging/ or memory/)
-            // must carry a passing verifier receipt — citing an unverified
-            // atom does not make the outcome tested. Raw sources are exempt:
-            // receipts bind to atoms, not to raw material.
+            // Reality check 1: every cited token must point at something real,
+            // and any cited atom (staging/ or memory/) must carry a passing
+            // verifier receipt — a fabricated reference cannot carry the
+            // stage, and neither can an unverified atom. Raw sources are
+            // exempt from receipts (receipts bind to atoms, not raw material),
+            // and URLs count as checkable external citations.
             let ref_tokens: Vec<&str> = refs
                 .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
                 .map(str::trim)
@@ -201,6 +254,9 @@ pub fn advance(
                 .collect();
             let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
             for token in &ref_tokens {
+                if token.starts_with("http://") || token.starts_with("https://") {
+                    continue;
+                }
                 if let Some(path) = crate::sandbox::resolve_verify_target(root, token) {
                     let is_atom = path
                         .strip_prefix(&canon_root)
@@ -214,13 +270,30 @@ pub fn advance(
                     let hash = std::fs::read_to_string(&path)
                         .map(|t| crate::util::content_hash(&t))
                         .unwrap_or_default();
-                    if hash.is_empty() || !crate::ops::has_passing_receipt(root, &hash, None) {
-                        return Err(format!(
-                            "refused: VERIFY cites '{}' but no passing verifier receipt exists \
-                             for its current content — run `sb hook <verifier> verify {}` first",
-                            token, token
-                        ));
+                    let pinned = domain_verifier_pin(root, &path);
+                    let pin_ok = crate::ops::has_passing_receipt(root, &hash, pinned.as_deref());
+                    if hash.is_empty() || !pin_ok {
+                        return Err(match pinned.as_deref() {
+                            Some(pinned_name) => format!(
+                                "refused: VERIFY cites '{}' but no passing receipt from its \
+                                 domain-pinned verifier '{}' exists for its current content — \
+                                 run `sb hook {} verify {}` first",
+                                token, pinned_name, pinned_name, token
+                            ),
+                            None => format!(
+                                "refused: VERIFY cites '{}' but no passing verifier receipt \
+                                 exists for its current content — run \
+                                 `sb hook <verifier> verify {}` first",
+                                token, token
+                            ),
+                        });
                     }
+                } else {
+                    return Err(format!(
+                        "refused: VERIFY cites '{}' but no such file or atom exists under the \
+                         vault — cite real artifacts only (atom ids, vault paths, or URLs)",
+                        token
+                    ));
                 }
             }
             // Reality check 2: bare prose is not a test — cite what was
